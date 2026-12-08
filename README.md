@@ -66,6 +66,27 @@ The demo ships with four:
 Fields named like scores, rates, shares, `per`, `TRL` or `Size` start as Average (Team Size,
 TRL at Entry/Exit, TRL Gain, Selection Score, Satisfaction Score); the others start as Sum.
 
+## Groups (manual value grouping)
+
+Click **GRP New group** (under the calculations), or right-click a dimension and choose
+**Group values…**. Pick the dimension to group, tick values (search, then Enter ticks what the
+search found), click **Group** and name the group. **+ Add ticked** moves values into an existing
+group; a chip's × takes a value out. The values left in no group go to **Other** (renamable), or
+keep their own value.
+
+The result is a new text dimension, listed under **Groups** with a GRP tag: drag it to Columns,
+Rows, Color or Filters like any column, in the pivot, the charts and the CSV export. Right-click
+it to edit, duplicate or delete it. A new group goes straight to Rows. Groups are saved with the
+layout (autosave per file, and `.valor42.json` workbooks); renaming one updates its pills and
+filters, deleting one removes them. Text and numeric dimensions can be grouped; dates cannot (use
+their Year, Quarter or Month level instead).
+
+Engine: `syncGroups()` in `src/js/app.js` materializes each grouping as a field of type `string`
+with a `group` property holding its definition (`{ name, source, groups: [{ name, values }],
+other }`). It is rebuilt from the source column whenever a grouping changes or a file loads, and
+is left out of the file's identity, the field count and the saved column list.
+
+
 ## Pivot column widths
 
 Drag the right edge of any pivot header to resize that column; double-click the edge to fit it to

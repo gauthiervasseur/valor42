@@ -58,6 +58,7 @@
     leftTab: 'fields', fieldSearch: '',
     lastPivot: null, pendingGame: null,
     calcs: [], // calculated measures: { id, name, formula, format, decimals }
+    groups: [], // manual groupings: { id, name, source, groups: [{ name, values }], other ('Other', or null to keep each value) }
   };
 
   function newSheet(name) {
@@ -87,7 +88,10 @@
   }
   const isMeasureField = (f) => f.type === 'records' || f.role === 'measure';
   const isCalc = (f) => !!f && f.type === 'calc';
-  const dataFieldCount = (ds) => ds.fields.filter((f) => f.type !== 'records' && f.type !== 'calc').length;
+  const isGroup = (f) => !!f && !!f.group;
+  // Fields the app derives (calculations, groupings): never part of the CSV's identity, roles or saved columns.
+  const isDerived = (f) => isCalc(f) || isGroup(f);
+  const dataFieldCount = (ds) => ds.fields.filter((f) => f.type !== 'records' && !isDerived(f)).length;
 
   function refilter() { S.idx = S.ds ? T.filterIndex(S.ds, S.filters) : null; }
 
@@ -138,7 +142,7 @@
     const card = $('#datasetCard');
     if (!S.ds) {
       card.innerHTML = '<div class="ds-empty">No data yet<br><span>Load a CSV and ask your first question</span></div>';
-      $('#dimList').innerHTML = ''; $('#meaList').innerHTML = ''; $('#calcList').innerHTML = '';
+      $('#dimList').innerHTML = ''; $('#meaList').innerHTML = ''; $('#calcList').innerHTML = ''; $('#groupList').innerHTML = '';
       return;
     }
     card.innerHTML = `<div class="ds-name" title="${esc(S.ds.name)}">${esc(S.ds.name)}</div>
@@ -152,17 +156,26 @@
           <span class="ftype t-calc">f(x)</span><span class="fname">${esc(f.name)}</span>${err ? '<span class="calc-warn" aria-label="Error">!</span>' : ''}
           <button class="calc-edit" data-calc-edit="${esc(f.name)}" title="Edit calculation" aria-label="Edit ${esc(f.name)}">✎</button></li>`;
       }
+      if (isGroup(f)) {
+        const g = f.group;
+        return `<li class="field dim grp" data-drag="field" data-field="${esc(f.name)}" tabindex="0"
+          title="${esc(f.name)} · groups the values of ${esc(g.source)} into ${g.groups.length} group${g.groups.length === 1 ? '' : 's'}${g.other === null ? '' : ' + ' + esc(g.other)}\nDrag to a shelf, double-click to add, right-click to edit">
+          <span class="ftype t-group">GRP</span><span class="fname">${esc(f.name)}</span>
+          <button class="calc-edit" data-group-edit="${esc(f.name)}" title="Edit group" aria-label="Edit ${esc(f.name)}">✎</button></li>`;
+      }
       return `<li class="field ${isMeasureField(f) ? 'mea' : 'dim'}" data-drag="field" data-field="${esc(f.name)}" tabindex="0"
         title="${esc(f.name)} · ${f.type.toUpperCase()} · drag to a shelf, double-click to add, right-click for options">
         <span class="ftype t-${f.type}">${TYPE_TAG[f.type]}</span><span class="fname">${esc(f.name)}</span></li>`;
     };
     const match = (f) => !q || f.name.toLowerCase().includes(q);
-    const dims = S.ds.fields.filter((f) => !isMeasureField(f) && match(f));
+    const dims = S.ds.fields.filter((f) => !isMeasureField(f) && !isGroup(f) && match(f));
     const meas = S.ds.fields.filter((f) => isMeasureField(f) && !isCalc(f) && match(f));
     const calcs = S.ds.fields.filter((f) => isCalc(f) && match(f));
+    const groups = S.ds.fields.filter((f) => isGroup(f) && match(f));
     $('#dimList').innerHTML = dims.map(item).join('') || '<li class="field-none">NONE</li>';
     $('#meaList').innerHTML = meas.map(item).join('') || '<li class="field-none">NONE</li>';
     $('#calcList').innerHTML = calcs.map(item).join('');
+    $('#groupList').innerHTML = groups.map(item).join('');
   }
 
   /* ============================================================== shelves */
@@ -177,7 +190,7 @@
     const f = S.ds.byName[p.field];
     const asMeasure = shelf === 'values' || (shelf === 'color' && isMeasureField(f));
     const menu = asMeasure || f.type === 'date';
-    const calcCls = isCalc(f) ? ' calc' : '';
+    const calcCls = isCalc(f) ? ' calc' : isGroup(f) ? ' grp' : '';
     return `<div class="pill ${asMeasure ? 'mea' : 'dim'}${calcCls}${p.id === justDropped ? ' just-dropped' : ''}" data-drag="pill" data-shelf="${shelf}" data-pill="${p.id}" tabindex="0"
       title="${menu ? 'Click for options · ' : ''}Drag to move · drag off to remove">
       <span class="pill-text">${esc(pillLabel(p, shelf))}</span>${menu ? '<span class="pill-caret">▾</span>' : ''}<button class="pill-x" data-remove title="Remove" aria-label="Remove">×</button></div>`;
@@ -967,6 +980,15 @@
       items.push({ label: 'Delete', action: () => deleteCalc(f.name) });
       return showMenu(at || el, items);
     }
+    if (isGroup(f)) {
+      ['columns', 'rows', 'color'].forEach((s) => items.push({ label: 'Add to ' + s, action: () => quickAdd(f.name, s) }));
+      items.push({ label: 'Add as filter', action: () => { addFilter(f.name); SFX.play('filter'); } });
+      items.push({ sep: true });
+      items.push({ label: 'Edit group…', action: () => openGroupEditor(f.name) });
+      items.push({ label: 'Duplicate', action: () => openGroupEditor(null, { from: f.group }) });
+      items.push({ label: 'Delete', action: () => deleteGroup(f.name) });
+      return showMenu(at || el, items);
+    }
     ['columns', 'rows', 'values', 'color'].forEach((s) => {
       if (canDrop({ kind: 'field', field: f.name }, s)) items.push({ label: 'Add to ' + s, action: () => quickAdd(f.name, s) });
     });
@@ -977,6 +999,7 @@
         ? { label: 'Convert to dimension', action: () => { f.role = 'dimension'; invalidate(); } }
         : { label: 'Convert to measure', disabled: f.type !== 'number', action: () => { f.role = 'measure'; invalidate(); } });
     }
+    if (canGroup(f)) items.push({ label: 'Group values…', action: () => openGroupEditor(null, { source: f.name }) });
     showMenu(at || el, items);
   }
 
@@ -1034,7 +1057,7 @@
     } finally { hideLoading(); }
   }
 
-  const signature = (ds) => ds.fields.filter((f) => f.type !== 'calc').map((f) => f.name + ':' + f.type).join('|');
+  const signature = (ds) => ds.fields.filter((f) => !isDerived(f)).map((f) => f.name + ':' + f.type).join('|');
 
   function sanitizeSheets(sheets) {
     const ok = (p) => p && S.ds.byName[p.field];
@@ -1052,7 +1075,7 @@
   }
   function applyRoles(roles) {
     if (!roles) return;
-    Object.entries(roles).forEach(([name, role]) => { const f = S.ds.byName[name]; if (f && f.type !== 'records' && f.type !== 'calc') f.role = role; });
+    Object.entries(roles).forEach(([name, role]) => { const f = S.ds.byName[name]; if (f && f.type !== 'records' && !isDerived(f)) f.role = role; });
   }
 
   function setDataset(ds, preset) {
@@ -1061,6 +1084,7 @@
     S.sheets = [newSheet('Sheet 1')];
     S.active = 0;
     const saved = store.get('session.' + signature(ds), null);
+    setGroups(saved && saved.groups ? saved.groups : []);
     setCalcs(saved && saved.calcs ? saved.calcs : ds.name === DEMO_NAME ? DEMO_CALCS : []);
     if (preset) applyPreset(preset);
     else if (S.pendingGame) { applyGame(S.pendingGame); S.pendingGame = null; toast('Saved workbook resumed'); }
@@ -1086,13 +1110,13 @@
 
   function gameState() {
     const roles = {};
-    S.ds.fields.forEach((f) => { if (f.type !== 'records' && f.type !== 'calc') roles[f.name] = f.role; });
-    return { sheets: S.sheets, active: S.active, filters: S.filters, roles, calcs: S.calcs };
+    S.ds.fields.forEach((f) => { if (f.type !== 'records' && !isDerived(f)) roles[f.name] = f.role; });
+    return { sheets: S.sheets, active: S.active, filters: S.filters, roles, calcs: S.calcs, groups: S.groups };
   }
 
   function saveGame() {
     if (!S.ds) { toast('Load a CSV first', 'error'); SFX.play('error'); return; }
-    const game = Object.assign({ valor42: VERSION, savedAt: new Date().toISOString(), dataset: { name: S.ds.name, fields: S.ds.fields.filter((f) => f.type !== 'records' && f.type !== 'calc').map((f) => ({ name: f.name, type: f.type })) }, themeCss: S.themeCss }, gameState());
+    const game = Object.assign({ valor42: VERSION, savedAt: new Date().toISOString(), dataset: { name: S.ds.name, fields: S.ds.fields.filter((f) => f.type !== 'records' && !isDerived(f)).map((f) => ({ name: f.name, type: f.type })) }, themeCss: S.themeCss }, gameState());
     download(baseName() + '.valor42.json', JSON.stringify(game, null, 2), 'application/json');
     toast('Workbook saved (layout, filters & theme - not the data)');
     SFX.play('drop');
@@ -1102,6 +1126,7 @@
     if (game.themeCss) setTheme(game.themeCss, { silent: true });
     if (!S.ds) return;
     applyRoles(game.roles);
+    if (game.groups) setGroups(game.groups);
     if (game.calcs) setCalcs(game.calcs);
     const sheets = sanitizeSheets(game.sheets);
     S.sheets = sheets.length ? sheets : [newSheet('Sheet 1')];
@@ -1553,6 +1578,276 @@
     (editing ? nameIn : $('.calc-tpl', box)).focus();
   }
 
+  /* =============================================================== groups */
+
+  // A grouping maps the values of one dimension (its source) onto named groups, and becomes
+  // a new text dimension: shelves, filters, pivot, charts and exports use it like any column.
+  const canGroup = (f) => !!f && !isDerived(f) && !isMeasureField(f) && (f.type === 'string' || f.type === 'number');
+
+  function cleanGroup(g) {
+    return {
+      id: g.id || uid('g'), name: String(g.name || '').trim(), source: String(g.source || ''),
+      groups: (g.groups || [])
+        .map((x, k) => ({ name: String(x.name || '').trim() || 'Group ' + (k + 1), values: Array.isArray(x.values) ? x.values.slice() : [] }))
+        .filter((x) => x.values.length),
+      other: g.other === null ? null : String(g.other || '').trim() || 'Other',
+    };
+  }
+  function groupField(def) {
+    const src = S.ds.byName[def.source];
+    if (!src || !src.values || isDerived(src)) return null;
+    const map = new Map();
+    def.groups.forEach((g) => g.values.forEach((v) => map.set(v, g.name)));
+    const sv = src.values, n = S.ds.n, keep = def.other === null, out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const v = sv[i];
+      out[i] = map.has(v) ? map.get(v) : v === null || v === undefined ? null : keep ? String(v) : def.other;
+    }
+    return { name: def.name, type: 'string', role: 'dimension', values: out, group: def };
+  }
+  /** Materialize S.groups as fields (rebuilt each time, so no cached domain goes stale). */
+  function syncGroups() {
+    const ds = S.ds;
+    if (!ds) return;
+    ds.fields = ds.fields.filter((f) => !isGroup(f));
+    Object.keys(ds.byName).forEach((k) => { if (isGroup(ds.byName[k])) delete ds.byName[k]; });
+    S.groups.forEach((def) => {
+      if (!def.name || ds.byName[def.name]) return; // a real column wins over a clashing name
+      const f = groupField(def);
+      if (f) { ds.fields.push(f); ds.byName[def.name] = f; }
+    });
+  }
+  function setGroups(list) { S.groups = (list || []).filter((g) => g && g.name && g.source).map(cleanGroup); syncGroups(); }
+
+  function deleteGroup(name) {
+    S.groups = S.groups.filter((g) => g.name !== name);
+    S.sheets.forEach((sh) => SHELVES.forEach((k) => (sh.shelves[k] = sh.shelves[k].filter((p) => p.field !== name))));
+    S.filters = S.filters.filter((f) => f.field !== name);
+    syncGroups();
+    refilter();
+    SFX.play('remove');
+    toast('Group deleted · ' + name);
+    invalidate();
+  }
+
+  /** The grouping editor. name: edit that grouping; opts.source: start from a dimension; opts.from: duplicate. */
+  function openGroupEditor(name, opts = {}) {
+    if (!S.ds) return;
+    closeMenu();
+    const sources = S.ds.fields.filter(canGroup);
+    if (!sources.length) { toast('No dimension to group in this file', 'error'); SFX.play('error'); return; }
+    const editing = name ? S.groups.find((g) => g.name === name) : null;
+    const base = editing || opts.from || null;
+    const okSource = (s) => s && canGroup(S.ds.byName[s]);
+    const st = {
+      source: base && okSource(base.source) ? base.source : okSource(opts.source) ? opts.source : sources[0].name,
+      groups: base && okSource(base.source) ? base.groups.map((g) => ({ name: g.name, values: g.values.slice() })) : [],
+      keep: base ? base.other === null : false,
+      other: base && base.other !== null ? base.other : 'Other',
+      checked: new Set(), q: '', nameTouched: !!base,
+    };
+    let dom, spec, countOf, indexOf;
+    const loadSource = () => {
+      dom = T.domain(S.ds, S.ds.byName[st.source]);
+      spec = T.dimSpec(S.ds, { field: st.source });
+      countOf = new Map(dom.map((d) => [d.value, d.count]));
+      indexOf = new Map(dom.map((d, i) => [d, i]));
+    };
+    loadSource();
+    const suggestName = () => st.source + ' (groups)';
+    const LIMIT = 500;
+
+    const m = $('#modal');
+    m.innerHTML = `<div class="modal-box calc-box grp-box" role="dialog" aria-modal="true" aria-labelledby="grpTitle">
+      <div class="calc-head">
+        <div><div class="calc-kicker">Manual grouping · a new dimension built from your groups</div>
+        <h2 id="grpTitle">${editing ? 'Edit group' : 'New group'}</h2></div>
+        <button class="calc-close" data-close-modal aria-label="Close">×</button>
+      </div>
+      <div class="calc-grid grp-grid">
+        <div class="calc-main">
+          <div class="grp-top">
+            <label class="calc-name"><span>Name</span><input id="grpName" autocomplete="off" spellcheck="false" placeholder="e.g. Region (groups)"
+              value="${esc(base ? (editing ? base.name : uniqueCalcName(base.name + ' copy')) : uniqueCalcName(suggestName()))}"></label>
+            <label class="calc-name"><span>Group the values of</span><select id="grpSource" class="grp-select">${sources.map((f) => `<option value="${esc(f.name)}"${f.name === st.source ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select></label>
+          </div>
+          <div class="grp-vals-head">
+            <input class="search small" id="grpSearch" placeholder="Search values" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn ghost" data-grp-all>Tick all shown</button>
+            <button type="button" class="btn ghost" data-grp-none>Untick</button>
+          </div>
+          <ul class="grp-vals" id="grpVals" aria-label="Values"></ul>
+          <div class="grp-make"><button type="button" class="btn btn-primary" data-grp-make></button><span class="grp-hint">Ticking a value that is already in a group moves it.</span></div>
+        </div>
+        <aside class="calc-preview grp-side" aria-label="Groups">
+          <div class="pv-head"><span>Groups</span><span class="grp-total" id="grpTotal"></span></div>
+          <div class="grp-list" id="grpList"></div>
+          <div class="grp-rest">
+            <span class="calc-label">Values in no group <em id="grpRestN"></em></span>
+            <label class="grp-radio"><input type="radio" name="grpRest" value="other"${st.keep ? '' : ' checked'}> Put them in <input id="grpOther" class="search small" value="${esc(st.other)}" spellcheck="false" aria-label="Name of the rest"></label>
+            <label class="grp-radio"><input type="radio" name="grpRest" value="keep"${st.keep ? ' checked' : ''}> Keep their own value</label>
+          </div>
+        </aside>
+      </div>
+      <div class="calc-foot">
+        ${editing ? '<button type="button" class="btn ghost danger" data-grp-delete>Delete</button>' : ''}
+        <span class="calc-status err grp-status" id="grpStatus" role="status" aria-live="polite" hidden></span>
+        <span class="calc-foot-gap"></span>
+        <button type="button" class="btn" data-close-modal>Cancel</button>
+        <button type="button" class="btn btn-primary" data-grp-save>${editing ? 'Save changes' : 'Create and add to Rows'}</button>
+      </div>
+    </div>`;
+    m.hidden = false;
+    const box = $('.grp-box', m), nameIn = $('#grpName', m), valsEl = $('#grpVals', m), listEl = $('#grpList', m), statusEl = $('#grpStatus', m);
+
+    const ownerMap = () => { const o = new Map(); st.groups.forEach((g, k) => g.values.forEach((v) => o.set(v, k))); return o; };
+    const label = (v) => spec.fmt(v);
+    const groupName = (k) => st.groups[k].name.trim() || 'Group ' + (k + 1);
+    const shown = () => { const q = st.q.trim().toLowerCase(); return dom.filter((d) => !q || label(d.value).toLowerCase().includes(q)); };
+    const rowsOf = (vals) => vals.reduce((s, v) => s + (countOf.get(v) || 0), 0);
+    const nextName = () => { let k = st.groups.length + 1; const taken = new Set(st.groups.map((g) => g.name)); while (taken.has('Group ' + k)) k++; return 'Group ' + k; };
+
+    function renderVals() {
+      const own = ownerMap(), rows = shown();
+      valsEl.innerHTML = rows.slice(0, LIMIT).map((d) => {
+        const k = own.get(d.value), i = indexOf.get(d);
+        return `<li class="gv${k !== undefined ? ' assigned' : ''}"><label><input type="checkbox" data-gv="${i}"${st.checked.has(d.value) ? ' checked' : ''}>
+          <span class="gv-name">${esc(label(d.value))}</span>${k !== undefined ? `<span class="gv-tag">${esc(groupName(k))}</span>` : ''}<span class="gv-count">${d.count.toLocaleString()}</span></label></li>`;
+      }).join('') + (rows.length > LIMIT ? `<li class="gv-none">${(rows.length - LIMIT).toLocaleString()} more values: search to narrow the list</li>` : '') || '<li class="gv-none">No value matches</li>';
+      renderTicks();
+    }
+    function renderTicks() {
+      const n = st.checked.size;
+      const make = $('[data-grp-make]', box);
+      make.textContent = n ? `Group ${n} ticked value${n === 1 ? '' : 's'}` : 'Tick values to group them';
+      make.disabled = !n;
+      $$('[data-grp-add]', box).forEach((b) => (b.disabled = !n));
+    }
+    function renderGroups() {
+      listEl.innerHTML = st.groups.map((g, k) => `<div class="grp-card">
+        <div class="grp-card-head"><input class="grp-gname" data-grp-name="${k}" value="${esc(g.name)}" spellcheck="false" aria-label="Name of group ${k + 1}">
+          <button type="button" class="grp-del" data-grp-del="${k}" title="Ungroup these values" aria-label="Remove ${esc(groupName(k))}">×</button></div>
+        <div class="grp-meta"><span>${g.values.length} value${g.values.length === 1 ? '' : 's'} · ${rowsOf(g.values).toLocaleString()} rows</span>
+          <button type="button" class="grp-add" data-grp-add="${k}" title="Move the ticked values into this group">+ Add ticked</button></div>
+        <div class="grp-chips">${g.values.map((v, j) => `<button type="button" class="grp-chip" data-grp-out="${k}:${j}" title="Take out of the group">${esc(label(v))}<span aria-hidden="true">×</span></button>`).join('')}</div>
+      </div>`).join('') || '<p class="grp-empty">Tick values on the left, then click <b>Group</b>. Each group becomes one value of the new dimension.</p>';
+      const inGroups = new Set(st.groups.flatMap((g) => g.values));
+      const rest = dom.filter((d) => !inGroups.has(d.value));
+      $('#grpRestN', box).textContent = `(${rest.length} value${rest.length === 1 ? '' : 's'}, ${rowsOf(rest.map((d) => d.value)).toLocaleString()} rows)`;
+      $('#grpTotal', box).textContent = st.groups.length ? st.groups.length + (st.groups.length === 1 ? ' group' : ' groups') : '';
+      renderTicks();
+    }
+    const renderAll = () => { renderVals(); renderGroups(); };
+    const status = (msg) => { statusEl.textContent = msg || ''; statusEl.hidden = !msg; };
+
+    /** Move values into group k (a new group when k is undefined), out of any other group. */
+    function assign(values, k) {
+      const set = new Set(values);
+      st.groups.forEach((g) => (g.values = g.values.filter((v) => !set.has(v))));
+      if (k === undefined) { st.groups.push({ name: nextName(), values: [] }); k = st.groups.length - 1; }
+      const target = st.groups[k];
+      target.values = target.values.concat(values);
+      // Drop the groups the move emptied, and keep the target's index for the caller.
+      const keepIdx = st.groups.indexOf(target);
+      st.groups = st.groups.filter((g) => g.values.length);
+      st.checked.clear();
+      return st.groups.indexOf(target) >= 0 ? st.groups.indexOf(target) : keepIdx;
+    }
+
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      status('');
+      if ('grpAll' in b.dataset) { shown().slice(0, LIMIT).forEach((d) => st.checked.add(d.value)); return renderVals(); }
+      if ('grpNone' in b.dataset) { st.checked.clear(); return renderVals(); }
+      if ('grpMake' in b.dataset) {
+        const k = assign(Array.from(st.checked));
+        renderAll(); SFX.play('drop');
+        const inp = $(`[data-grp-name="${k}"]`, box);
+        if (inp) { inp.focus(); inp.select(); }
+        return;
+      }
+      if (b.dataset.grpAdd !== undefined) { assign(Array.from(st.checked), +b.dataset.grpAdd); SFX.play('drop'); return renderAll(); }
+      if (b.dataset.grpDel !== undefined) { st.groups.splice(+b.dataset.grpDel, 1); SFX.play('remove'); return renderAll(); }
+      if (b.dataset.grpOut) {
+        const [k, j] = b.dataset.grpOut.split(':').map(Number);
+        st.groups[k].values.splice(j, 1);
+        st.groups = st.groups.filter((g) => g.values.length);
+        return renderAll();
+      }
+      if ('grpDelete' in b.dataset) { closeModal(); return deleteGroup(editing.name); }
+      if ('grpSave' in b.dataset) return save();
+    });
+    box.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t.dataset.gv !== undefined) {
+        const v = dom[+t.dataset.gv].value;
+        if (t.checked) st.checked.add(v); else st.checked.delete(v);
+        return renderTicks();
+      }
+      if (t.id === 'grpSource') {
+        st.source = t.value; st.groups = []; st.checked.clear(); st.q = ''; $('#grpSearch', box).value = '';
+        loadSource();
+        if (!st.nameTouched) nameIn.value = uniqueCalcName(suggestName());
+        return renderAll();
+      }
+      if (t.name === 'grpRest') st.keep = t.value === 'keep';
+    });
+    box.addEventListener('input', (e) => {
+      const t = e.target;
+      if (t.id === 'grpSearch') { st.q = t.value; return renderVals(); }
+      if (t.dataset.grpName !== undefined) { st.groups[+t.dataset.grpName].name = t.value; return renderVals(); }
+      if (t.id === 'grpOther') { st.other = t.value; st.keep = false; $('input[name="grpRest"][value="other"]', box).checked = true; }
+      if (t === nameIn) { st.nameTouched = true; nameIn.classList.remove('invalid'); }
+    });
+    box.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      if (e.target === nameIn) { e.preventDefault(); save(); }
+      else if (e.target.dataset.grpName !== undefined || e.target.id === 'grpOther') { e.preventDefault(); e.target.blur(); }
+      else if (e.target.id === 'grpSearch' && st.checked.size === 0) {
+        // Enter in the search ticks what it found, so "search, Enter, Group" is quick.
+        e.preventDefault(); shown().slice(0, LIMIT).forEach((d) => st.checked.add(d.value)); renderVals();
+      }
+    });
+
+    function save() {
+      const nm = nameIn.value.trim();
+      const clash = nm && S.ds.byName[nm] && !(editing && nm === editing.name);
+      const names = st.groups.map((g, k) => groupName(k));
+      const err = !nm ? 'Give the new dimension a name.'
+        : clash ? 'A field is already called ' + nm + '.'
+        : !st.groups.length ? 'Make at least one group.'
+        : !st.keep && names.includes(st.other.trim() || 'Other') ? 'The rest cannot share the name of a group: rename "' + (st.other.trim() || 'Other') + '".'
+        : '';
+      if (err) { status(err); if (!nm || clash) { nameIn.classList.add('invalid'); nameIn.focus(); } SFX.play('error'); return; }
+      const def = cleanGroup({ id: editing && editing.id, name: nm, source: st.source, groups: st.groups.map((g, k) => ({ name: names[k], values: g.values })), other: st.keep ? null : st.other });
+      if (editing) {
+        const old = editing.name;
+        Object.assign(editing, def);
+        if (old !== nm) {
+          forEachPill((p) => { if (p.field === old) p.field = nm; });
+          S.filters.forEach((f) => { if (f.field === old) f.field = nm; });
+        }
+        syncGroups();
+        toast('Group saved · ' + nm);
+      } else {
+        S.groups.push(def);
+        syncGroups();
+        const pill = newPill(nm, 'rows');
+        sheet().shelves.rows.push(pill);
+        justDropped = pill.id;
+        toast('Group added to Rows · ' + nm);
+      }
+      refilter();
+      SFX.play('drop');
+      closeModal();
+      invalidate();
+    }
+
+    renderAll();
+    (editing ? nameIn : $('#grpSearch', box)).focus();
+  }
+
   /* ================================================================= help */
 
   function showHelp() {
@@ -1567,6 +1862,7 @@
         <li><b>Tune</b> - click a pill to change its aggregation (Sum, Average…) or date level (Year, Month…). Prices, rates, shares, scores and days start as Average.</li>
         <li><b>Averages are unweighted</b> - an Average of a rate treats a three-person team like a 200-person company. For a true rate, build a calculation instead, such as SUM(Participants) ÷ COUNT(*).</li>
         <li><b>Calculate</b> - click <b>+ New calculation</b> (or <b>f(x)</b> next to Values) to build a formula over aggregates, such as SUM(Funds Raised) ÷ SUM(Participants). It is worked out for every cell, bar and total; TOTAL( ) gives shares of the total.</li>
+        <li><b>Group</b> - click <b>+ New group</b> (or right-click a dimension, Group values…) to gather its values by hand: tick values, click Group, name the group. The rest goes to Other, or keeps its own value. The groups become a new dimension you can drag like any other.</li>
         <li><b>Filter</b> - drop a field on Filters (shelf or tab). Filters apply to every sheet.</li>
         <li><b>Remove</b> - drag a pill off its shelf, or hit its ×.</li>
         <li><b>Theme CSS</b> - load a .css file with your colors and fonts; charts and tables follow it.</li>
@@ -1625,6 +1921,9 @@
       const ce = e.target.closest('[data-calc-edit]');
       if (ce) return openCalcEditor(ce.dataset.calcEdit);
       if (e.target.closest('[data-calc-new]')) return openCalcEditor();
+      const ge = e.target.closest('[data-group-edit]');
+      if (ge) return openGroupEditor(ge.dataset.groupEdit);
+      if (e.target.closest('[data-group-new]')) return openGroupEditor();
       const x = e.target.closest('[data-remove]');
       if (x) { const pe = x.closest('.pill'); removePill(pe.dataset.shelf, pe.dataset.pill); SFX.play('remove'); return invalidate('shelves', 'viz'); }
       const gf = e.target.closest('[data-goto-filter]');
