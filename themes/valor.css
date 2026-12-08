@@ -1,0 +1,19 @@
+/* VALOR42 theme: VALOR (default, light) */
+:root {
+  --valor42-theme-name: "VALOR";
+  --valor42-font-family: "Fixel Text", Arial, sans-serif;
+  --valor42-title-font-family: "Fixel Display", "Fixel Text", Arial, sans-serif;
+  --valor42-font-size: 13px;
+  --valor42-title-font-size: 16px;
+  --valor42-text-color: #0f1713;
+  --valor42-muted-color: #4a5a53;
+  --valor42-background: #ffffff;
+  --valor42-plot-background: #ffffff;
+  --valor42-grid-color: #e3ebe6;
+  --valor42-palette: #1c8455, #3a6fc4, #c4453a, #8e5ab8, #6b8a00, #c2477f, #a87a00, #00897a;
+  --valor42-sequential: #edf3ef, #0e3a32;
+  --valor42-table-header-background: #0a2a24;
+  --valor42-table-header-color: #ffffff;
+  --valor42-table-border-color: #d5e0da;
+  --valor42-table-total-background: #edf3ef;
+}

@@ -1,0 +1,18 @@
+/* VALOR42 theme: CORPORATE (light) */
+:root {
+  --valor42-theme-name: "Corporate";
+  --valor42-font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --valor42-title-font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --valor42-font-size: 13px;
+  --valor42-text-color: #0b0b0b;
+  --valor42-muted-color: #52514e;
+  --valor42-background: #fcfcfb;
+  --valor42-plot-background: #fcfcfb;
+  --valor42-grid-color: #e6e5e0;
+  --valor42-palette: #2a78d6, #eb6834, #1baf7a, #eda100, #e87ba4, #008300, #6250d6, #e34948;
+  --valor42-sequential: #cde2fb, #104281;
+  --valor42-table-header-background: #f0efec;
+  --valor42-table-header-color: #0b0b0b;
+  --valor42-table-border-color: #e6e5e0;
+  --valor42-table-total-background: #f5f4f1;
+}

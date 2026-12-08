@@ -1,0 +1,19 @@
+/* VALOR42 theme: VALOR NIGHT (dark) */
+:root {
+  --valor42-theme-name: "VALOR Night";
+  --valor42-font-family: "Fixel Text", Arial, sans-serif;
+  --valor42-title-font-family: "Fixel Display", "Fixel Text", Arial, sans-serif;
+  --valor42-font-size: 13px;
+  --valor42-title-font-size: 16px;
+  --valor42-text-color: #edf3ef;
+  --valor42-muted-color: #9db0a7;
+  --valor42-background: #0a2a24;
+  --valor42-plot-background: #0a2a24;
+  --valor42-grid-color: #1b4a40;
+  --valor42-palette: #4cb866, #5b8fe0, #e0684f, #a07fd6, #8fa526, #d9679b, #c08f20, #1fa89d;
+  --valor42-sequential: #123f36, #8be39b;
+  --valor42-table-header-background: #6fd383;
+  --valor42-table-header-color: #0a2a24;
+  --valor42-table-border-color: #1f4d43;
+  --valor42-table-total-background: #0e3a32;
+}
