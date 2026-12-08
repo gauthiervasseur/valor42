@@ -157,6 +157,11 @@
     const leafCid = (lf) => 'c|' + lf.ck + '|' + meas[lf.m].label;
     const colIds = [...(R ? rows.map((d, l) => rowCid(l)) : [rowCid(0)]), ...leaves.map(leafCid)];
 
+    // Selectable marks: each header or cell knows the keys it stands for, by shelf and level.
+    const marks = [];
+    const conds = (shelf, keys, n) => { const c = []; for (let l = 0; l < n; l++) c.push({ shelf, level: l, key: keys[l] }); return c; };
+    const MK = (c) => { if (!c.length) return ''; marks.push(c); return ` data-mk="${marks.length - 1}"`; };
+
     let h = '<table class="pivot"><colgroup>' + colIds.map((c) => `<col data-cid="${esc(c)}">`).join('') + '</colgroup><thead>';
     // Column-dimension header rows
     for (let lv = 0; lv < C; lv++) {
@@ -173,7 +178,7 @@
         let span = 0;
         while (i + span < leaves.length && !leaves[i + span].total && T.cmpKeys(leaves[i + span].keys.slice(0, lv + 1), pre) === 0) span++;
         const txt = cols[lv].fmt(lf.keys[lv]);
-        h += `<th class="col-head" colspan="${span}" title="${esc(txt)}">${esc(txt)}${RZ(leafCid(leaves[i + span - 1]))}</th>`;
+        h += `<th class="col-head" colspan="${span}" title="${esc(txt)}"${MK(conds('columns', lf.keys, lv + 1))}>${esc(txt)}${RZ(leafCid(leaves[i + span - 1]))}</th>`;
         i += span;
       }
       h += '</tr>';
@@ -214,13 +219,13 @@
         for (let l = 0; l < R; l++) {
           const same = prev.length > l && T.cmpKeys(prev.slice(0, l + 1), node.keys.slice(0, l + 1)) === 0;
           const txt = rows[l].fmt(node.keys[l]);
-          labels += `<th class="row-head${same ? ' repeat' : ''}" title="${esc(txt)}">${same ? '' : esc(txt)}</th>`;
+          labels += `<th class="row-head${same ? ' repeat' : ''}" title="${esc(txt)}"${MK(conds('rows', node.keys, l + 1))}>${same ? '' : esc(txt)}</th>`;
           csvRow.push(txt);
         }
         prev = node.keys;
       } else if (r.kind === 'sub') {
         for (let l = 0; l < node.level - 1; l++) { labels += '<th class="row-head repeat"></th>'; csvRow.push(rows[l].fmt(node.keys[l])); }
-        labels += `<th class="row-head sub-label" colspan="${R - node.level + 1}">Total ${esc(rows[node.level - 1].fmt(node.keys[node.level - 1]))}</th>`;
+        labels += `<th class="row-head sub-label" colspan="${R - node.level + 1}"${MK(conds('rows', node.keys, node.level))}>Total ${esc(rows[node.level - 1].fmt(node.keys[node.level - 1]))}</th>`;
         csvRow.push('Total ' + rows[node.level - 1].fmt(node.keys[node.level - 1]));
         for (let l = node.level; l < R; l++) csvRow.push('');
       } else if (r.kind === 'grand') {
@@ -235,7 +240,8 @@
       for (const lf of leaves) {
         const v = value(node.path, lf.ck, lf.m);
         const style = (r.kind === 'leaf' || r.kind === 'grand-only') && !lf.total ? heatStyle(v, lf.m) : '';
-        h += `<td class="${lf.total ? 'total' : ''}"${style}>${esc(meas[lf.m].fmt(v))}</td>`;
+        const cc = (r.kind === 'grand' || r.kind === 'grand-only' ? [] : conds('rows', node.keys, node.level)).concat(lf.total || !lf.keys ? [] : conds('columns', lf.keys, C));
+        h += `<td class="${lf.total ? 'total' : ''}"${style}${MK(cc)}>${esc(meas[lf.m].fmt(v))}</td>`;
         csvRow.push(v);
       }
       h += '</tr>';
@@ -253,6 +259,7 @@
       csv: () => T.toCSV(csv),
       leaves,
       colIds,
+      marks,
     };
   }
 

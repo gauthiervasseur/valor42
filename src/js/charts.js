@@ -125,6 +125,11 @@
 
   const message = (text, sub) => ({ kind: 'message', text, sub });
 
+  // Selectable marks: each point lists the keys it stands for, as { shelf, level, key }.
+  // The app reads them (trace.dwaSel) to keep only, exclude or drill into what was picked.
+  const refs = (shelf, n) => Array.from({ length: n }, (_, level) => ({ shelf, level }));
+  const conds = (rs, keys) => rs.map((r, j) => ({ shelf: r.shelf, level: r.level, key: keys[j] }));
+
   /* -------------------------------------------- bar / stacked / line / area */
 
   function seriesChart(ctx, mark) {
@@ -132,6 +137,7 @@
     const S = sheet.shelves;
     let catPills = S.columns, facetPills = S.rows, horizontal = false;
     if (!catPills.length) { catPills = S.rows; facetPills = []; horizontal = mark === 'bar' || mark === 'stacked'; }
+    const catRefs = refs(catPills === S.columns ? 'columns' : 'rows', catPills.length), facetRefs = refs('rows', facetPills.length);
     const cats = catPills.map((p) => T.dimSpec(ds, p));
     const facets = facetPills.map((p) => T.dimSpec(ds, p));
     const meas = measures(ds, sheet);
@@ -199,6 +205,7 @@
             xaxis: 'x' + ax, yaxis: 'y' + ax,
             customdata: catList.map((c, j) => [c.label, custom[j]]),
             hovertemplate: `<b>%{customdata[0]}</b><br>${esc(m.label)}: %{customdata[1]}<extra>${series ? esc(name) : ''}</extra>`,
+            dwaSel: catList.map((c) => conds(facetRefs, f.keys).concat(conds(catRefs, c.keys), series && s.key !== OTHER ? [{ shelf: 'color', level: 0, key: s.key }] : [])),
           };
           if (mark === 'bar' || mark === 'stacked') {
             Object.assign(t, {
@@ -287,12 +294,14 @@
       }
     } else {
       const dims = detail.concat(series ? [series] : []);
+      const dRefs = refs('columns', S.columns.length).concat(refs('rows', S.rows.length));
       for (const g of T.groupBy(idx, dims, m3)) {
         if (g.vals[0] === null || g.vals[1] === null) continue;
         points.push({
           x: g.vals[0], y: g.vals[1], size: g.vals[2] ?? null,
           ser: series ? g.keys[detail.length] : null,
           label: detail.map((d, j) => d.fmt(g.keys[j])).join(' · '),
+          sel: conds(dRefs, g.keys).concat(series && g.keys[detail.length] !== OTHER ? [{ shelf: 'color', level: 0, key: g.keys[detail.length] }] : []),
         });
       }
     }
@@ -313,6 +322,7 @@
         name: series ? series.fmt(s.key) : 'points', showlegend: !!series,
         x: s.pts.map((p) => p.x), y: s.pts.map((p) => p.y),
         text: s.pts.map((p) => p.label),
+        dwaSel: rawOK ? null : s.pts.map((p) => p.sel),
         customdata: s.pts.map((p) => [m3[0].fmt(p.x), m3[1].fmt(p.y), m3[2] ? m3[2].fmt(p.size) : '']),
         marker: { color, size: s.pts.map((p) => sizeOf(p.size)), opacity: 0.85, line: { width: 2, color: theme.plotBackground } },
         hovertemplate: (detail.length ? '<b>%{text}</b><br>' : '') + `${esc(m3[0].label)}: %{customdata[0]}<br>${esc(m3[1].label)}: %{customdata[1]}` + (m3[2] ? `<br>${esc(m3[2].label)}: %{customdata[2]}` : '') + `<extra>${series ? esc(series.fmt(s.key)) : ''}</extra>`,
@@ -337,7 +347,8 @@
     const { ds, idx, sheet, theme } = ctx;
     const S = sheet.shelves;
     let pills = S.columns.concat(S.rows);
-    if (!pills.length && S.color[0] && !isMeasurePill(ds, S.color[0])) pills = [S.color[0]];
+    let pRefs = refs('columns', S.columns.length).concat(refs('rows', S.rows.length));
+    if (!pills.length && S.color[0] && !isMeasurePill(ds, S.color[0])) { pills = [S.color[0]]; pRefs = refs('color', 1); }
     if (!pills.length) return message('Donut needs a dimension', 'Drop a dimension on columns, rows or color');
     const cats = pills.map((p) => T.dimSpec(ds, p));
     const m = measures(ds, sheet)[0];
@@ -357,9 +368,10 @@
       colors = !cf.folds ? groups.map((g) => cf.color(g.keys[0])) : null;
     }
     if (!colors) colors = groups.map((_, j) => theme.palette[j % theme.palette.length]);
-    if (other !== null) { labels.push('Other'); values.push(other); colors.push(theme.other); }
+    const sel = groups.map((g) => conds(pRefs, g.keys));
+    if (other !== null) { labels.push('Other'); values.push(other); colors.push(theme.other); sel.push(null); }
     const data = [{
-      type: 'pie', hole: 0.55, sort: false, direction: 'clockwise', labels, values,
+      type: 'pie', hole: 0.55, sort: false, direction: 'clockwise', labels, values, dwaSel: sel,
       marker: { colors, line: { color: theme.background, width: 2 } },
       textinfo: 'percent', textfont: { color: '#ffffff' }, insidetextorientation: 'horizontal',
       customdata: values.map((v) => m.fmt(v)),
@@ -400,6 +412,7 @@
       type: 'heatmap', z, x: xl.map(lab(xs)), y: yl.map(lab(ys)),
       colorscale: [[0, theme.sequential[0]], [1, theme.sequential[theme.sequential.length - 1]]],
       xgap: 2, ygap: 2, customdata: zt, hoverongaps: false,
+      dwaSel: yl.map(([, yk]) => xl.map(([, xk]) => conds(refs('columns', xs.length), xk).concat(conds(refs('rows', ys.length), yk)))),
       hovertemplate: '<b>%{y} · %{x}</b><br>' + esc(m.label) + ': %{customdata}<extra></extra>',
       colorbar: { outlinewidth: 0, tickfont: { color: theme.muted }, title: { text: esc(m.label), side: 'right' } },
       texttemplate: sheet.opts.labels ? '%{customdata}' : undefined,
@@ -421,7 +434,8 @@
     const m = measures(ds, sheet)[0];
     const groups = T.groupBy(idx, dims, [m]);
     const cf = colorFolder(ds, dims[0], theme);
-    const ids = [], labels = [], parents = [], values = [], colors = [], custom = [];
+    const ids = [], labels = [], parents = [], values = [], colors = [], custom = [], selById = {};
+    const tRefs = refs('rows', S.rows.length).concat(refs('columns', S.columns.length));
     const seen = new Set();
     let dropped = 0;
     for (const g of groups) {
@@ -434,6 +448,7 @@
           seen.add(id);
           const leaf = l === dims.length - 1;
           ids.push(id); labels.push(dims[l].fmt(k)); parents.push(pid);
+          selById[id] = conds(tRefs.slice(0, l + 1), g.keys);
           values.push(leaf ? v : 0);
           const base = cf.color(g.keys[0]);
           colors.push(l === 0 ? base : T.Theme.mix(base, theme.background, Math.min(0.15 * l, 0.45)));
@@ -444,7 +459,7 @@
     }
     if (!ids.length) return message('No data', 'A treemap needs positive values');
     const data = [{
-      type: 'treemap', ids, labels, parents, values, branchvalues: 'remainder',
+      type: 'treemap', ids, labels, parents, values, branchvalues: 'remainder', dwaSelById: selById,
       marker: { colors, line: { color: theme.background, width: 2 } },
       customdata: custom, textinfo: 'label+value',
       texttemplate: '<b>%{label}</b><br>%{customdata}',

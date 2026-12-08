@@ -87,6 +87,35 @@ other }`). It is rebuilt from the source column whenever a grouping changes or a
 is left out of the file's identity, the field count and the saved column list.
 
 
+## Pick marks: keep only, filter out, drill
+
+Click a pivot cell or header, a bar, a point, a donut slice, a heatmap cell or a treemap tile to
+select it; **Ctrl**/**⌘**+click adds or removes marks. Right-click opens the menu on the
+selection (right-click on an unselected mark selects it alone first; **Ctrl**+right-click, or
+Ctrl+click on a Mac, adds it to the selection and opens the menu). Esc clears the selection.
+
+- **Keep only** / **Filter out**: marks on one text or numeric dimension update that field's
+  ordinary checkbox filter. Marks that combine dimensions (a pivot cell is row × column, a stacked
+  bar is category × color) or a date level (2024, 2024 Q3) make an exact **SEL** filter card
+  listing the picked combinations: remove one line with its ×, or switch Keep only / Filter out.
+- **Drill down to…**: keeps only the selection and adds the chosen dimension right after the
+  deepest dimension the selection uses (rows first, else columns), or shows a finer date level
+  (Year → Quarter → Month → Day).
+- **Drill up**: undoes the last drill down (its dimension or date level, and its filter). With
+  nothing to undo, it removes the innermost dimension, or shows a coarser date level.
+
+These filters apply to the current sheet only, like any new filter (see Filters below). Box, histogram,
+KPI and raw scatter points (one dot per row) are not selectable.
+
+## Filters: this sheet or all sheets
+
+A new filter (dropped on Filters, added from a field's menu, or made by Keep only, Filter out or
+Drill down) applies to the **current sheet only**. Its **This sheet** button switches it to **All
+sheets** (and back, onto the sheet you are on). The Filters tab and shelf show the filters that
+apply to the sheet in view; filters set to all sheets are marked ALL on the shelf. **Duplicate**
+copies a sheet's own filters to the new sheet; deleting a sheet deletes its own filters; **Clear**
+removes the filters in view. Workbooks saved before this change keep their filters on all sheets.
+
 ## Pivot column widths
 
 Drag the right edge of any pivot header to resize that column; double-click the edge to fit it to

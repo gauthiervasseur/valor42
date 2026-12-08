@@ -435,6 +435,7 @@
 
   function isActive(flt) {
     if (flt.kind === 'set') return flt.excluded.length > 0;
+    if (flt.kind === 'pick') return flt.tuples.length > 0;
     return flt.min != null || flt.max != null || flt.keepNull === false;
   }
 
@@ -446,6 +447,21 @@
     if (flt.kind === 'set') {
       const ex = new Set(flt.excluded);
       return (i) => !ex.has(vals[i]);
+    }
+    if (flt.kind === 'pick') {
+      // Marks picked in the view: combinations of (field, date level) keys, kept or excluded.
+      const dims = flt.dims.map((d) => ({ v: ds.byName[d.field] && ds.byName[d.field].values, g: d.grain }));
+      if (dims.some((d) => !d.v)) return null;
+      const set = new Set(flt.tuples.map(joinKeys));
+      const keep = flt.mode !== 'exclude';
+      const keys = new Array(dims.length);
+      return (i) => {
+        for (let j = 0; j < dims.length; j++) {
+          const v = dims[j].v[i];
+          keys[j] = dims[j].g && v !== null ? dateKey(v, dims[j].g) : v;
+        }
+        return set.has(joinKeys(keys)) === keep;
+      };
     }
     const lo = flt.min, hi = flt.kind === 'daterange' && flt.max != null ? flt.max + DAY_MS : flt.max;
     const keepNull = flt.keepNull !== false;

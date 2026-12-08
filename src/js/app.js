@@ -93,7 +93,10 @@
   const isDerived = (f) => isCalc(f) || isGroup(f);
   const dataFieldCount = (ds) => ds.fields.filter((f) => f.type !== 'records' && !isDerived(f)).length;
 
-  function refilter() { S.idx = S.ds ? T.filterIndex(S.ds, S.filters) : null; }
+  // A filter applies to one sheet (flt.sheet = its id) or, without a sheet, to every sheet.
+  const applies = (flt) => !flt.sheet || flt.sheet === sheet().id;
+  const viewFilters = () => S.filters.filter(applies);
+  function refilter() { S.idx = S.ds ? T.filterIndex(S.ds, viewFilters()) : null; }
 
   /* ========================================================= render loop */
 
@@ -130,7 +133,7 @@
       b.setAttribute('aria-selected', on);
     });
     $$('.sidebar .panel').forEach((p) => (p.hidden = p.id !== 'panel-' + S.leftTab));
-    const n = S.filters.filter(T.isActive).length;
+    const n = viewFilters().filter(T.isActive).length;
     $('#filterCount').textContent = n ? String(n) : '';
   }
 
@@ -197,8 +200,12 @@
   }
   let justDropped = null;
 
+  const filterTitle = (flt) => (flt.kind === 'pick' ? flt.dims.map(dimLabel).join(' × ') : flt.field);
+  const filterUses = (flt, name) => flt.field === name || (flt.dims || []).some((d) => d.field === name);
+
   function filterSummary(flt) {
     const f = S.ds.byName[flt.field];
+    if (flt.kind === 'pick') return (flt.mode === 'exclude' ? 'Out ' : 'Only ') + flt.tuples.length;
     if (flt.kind === 'set') {
       const total = T.domain(S.ds, f).length;
       return (total - flt.excluded.length) + '/' + total;
@@ -220,9 +227,9 @@
         `<span class="shelf-hint">${{ columns: 'Drop fields here', rows: 'Drop fields here', values: 'Drop measures', color: 'Split by' }[shelf]}</span>`;
     }
     const fz = $('.shelf-drop[data-drop="filters"]');
-    fz.innerHTML = S.ds && S.filters.length
-      ? S.filters.map((flt) => `<button class="pill flt${T.isActive(flt) ? ' on' : ''}" data-goto-filter="${flt.id}" title="Open in the Filters tab">
-          <span class="pill-text">${esc(flt.field)} <em>${esc(filterSummary(flt))}</em></span></button>`).join('')
+    fz.innerHTML = S.ds && viewFilters().length
+      ? viewFilters().map((flt) => `<button class="pill flt${T.isActive(flt) ? ' on' : ''}${flt.sheet ? '' : ' all-sheets'}" data-goto-filter="${flt.id}" title="${flt.sheet ? 'This sheet only' : 'All sheets'} · open in the Filters tab">
+          <span class="pill-text">${esc(filterTitle(flt))} <em>${esc(filterSummary(flt))}</em></span></button>`).join('')
       : '<span class="shelf-hint">Drop to filter</span>';
     justDropped = null;
   }
@@ -286,9 +293,9 @@
   function addFilter(field) {
     const f = S.ds.byName[field];
     if (!f || f.type === 'records') return;
-    let flt = S.filters.find((x) => x.field === field);
+    let flt = viewFilters().find((x) => x.field === field && x.kind !== 'pick');
     if (!flt) {
-      flt = { id: uid('f'), field, kind: T.filterKind(f), excluded: [], min: null, max: null, keepNull: true, search: '' };
+      flt = { id: uid('f'), sheet: sheet().id, field, kind: T.filterKind(f), excluded: [], min: null, max: null, keepNull: true, search: '' };
       S.filters.push(flt);
     }
     S.leftTab = 'filters';
@@ -318,8 +325,18 @@
     return h;
   }
 
+  const scopeBtn = (flt) => `<button class="scope${flt.sheet ? '' : ' all'}" data-fscope aria-pressed="${!flt.sheet}" title="${flt.sheet ? 'Applies to this sheet only: click to apply it to all sheets' : 'Applies to all sheets: click to keep it on this sheet only'}">${flt.sheet ? 'This sheet' : 'All sheets'}</button>`;
+
   function filterCardHTML(flt) {
     const f = S.ds.byName[flt.field];
+    if (flt.kind === 'pick') {
+      const rows = flt.tuples.map((t, j) => `<div class="pick-row"><span title="${esc(t.map((k, i) => keyLabel(flt.dims[i], k)).join(' · '))}">${esc(t.map((k, i) => keyLabel(flt.dims[i], k)).join(' · '))}</span><button class="pill-x" data-ftuple="${j}" title="Take out of this filter">×</button></div>`).join('');
+      return `<div class="filter-card on pick" data-fid="${flt.id}">
+        <div class="filter-head"><span class="ftype t-pick">SEL</span><span class="filter-name">${esc(filterTitle(flt))}</span>
+        <span class="filter-sum">${esc(filterSummary(flt))}</span>${scopeBtn(flt)}<button class="pill-x" data-fremove title="Remove filter">×</button></div>
+        <div class="filter-body"><div class="pick-mode">${flt.mode === 'exclude' ? 'Filtered out from the view' : 'Kept only, picked in the view'}<button class="mini" data-fmode>${flt.mode === 'exclude' ? 'Keep only instead' : 'Filter out instead'}</button></div>
+        <div class="pick-list">${rows}</div></div></div>`;
+    }
     let body = '';
     if (flt.kind === 'set') {
       const total = T.domain(S.ds, f).length;
@@ -341,21 +358,22 @@
     }
     return `<div class="filter-card${T.isActive(flt) ? ' on' : ''}" data-fid="${flt.id}">
       <div class="filter-head"><span class="ftype t-${f.type}">${TYPE_TAG[f.type]}</span><span class="filter-name">${esc(f.name)}</span>
-      <span class="filter-sum">${esc(filterSummary(flt))}</span><button class="pill-x" data-fremove title="Remove filter">×</button></div>
+      <span class="filter-sum">${esc(filterSummary(flt))}</span>${scopeBtn(flt)}<button class="pill-x" data-fremove title="Remove filter">×</button></div>
       <div class="filter-body">${body}</div></div>`;
   }
 
   function renderFilters() {
     const panel = $('#panel-filters');
     if (!S.ds) { panel.innerHTML = '<div class="panel-empty">Load a CSV first</div>'; return; }
-    const opts = S.ds.fields.filter((f) => f.type !== 'records' && !S.filters.some((x) => x.field === f.name))
+    const here = viewFilters(), elsewhere = S.filters.length - here.length;
+    const opts = S.ds.fields.filter((f) => f.type !== 'records' && !here.some((x) => x.field === f.name && x.kind !== 'pick'))
       .map((f) => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join('');
     panel.innerHTML = `<div class="filter-top">
         <select class="select" id="addFilter"><option value="">+ Add filter…</option>${opts}</select>
-        ${S.filters.length ? '<button class="mini" data-fclear title="Remove all filters">Clear</button>' : ''}
+        ${here.length ? '<button class="mini" data-fclear title="Remove the filters of this sheet, and those set to all sheets">Clear</button>' : ''}
       </div>
-      <div class="filter-hint">Filters apply to every sheet. Drop any field here or on the Filters shelf.</div>
-      ${S.filters.map(filterCardHTML).join('') || '<div class="panel-empty drop-me">Drop a field here<br>to start filtering</div>'}`;
+      <div class="filter-hint">New filters apply to <b>${esc(sheet().name)}</b> only: switch one to <b>All sheets</b> with its scope button. Drop any field here or on the Filters shelf.${elsewhere ? ` <span class="filter-elsewhere">${elsewhere} more on other sheets.</span>` : ''}</div>
+      ${here.map(filterCardHTML).join('') || '<div class="panel-empty drop-me">Drop a field here<br>to start filtering</div>'}`;
   }
 
   function updateFilterChrome(flt) {
@@ -406,12 +424,25 @@
     panel.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.matches('[data-fclear]')) { S.filters = []; SFX.play('remove'); refilter(); invalidate('filters', 'shelves', 'viz'); return; }
+      if (b.matches('[data-fclear]')) { S.filters = S.filters.filter((x) => !applies(x)); SFX.play('remove'); refilter(); invalidate('filters', 'shelves', 'viz'); return; }
       const flt = fltOf(b);
       if (!flt) return;
       if (b.matches('[data-fremove]')) {
         S.filters = S.filters.filter((x) => x !== flt);
         SFX.play('remove'); refilter(); invalidate('filters', 'shelves', 'viz'); return;
+      }
+      if (b.matches('[data-fscope]')) {
+        flt.sheet = flt.sheet ? null : sheet().id;
+        SFX.play('click'); toast(flt.sheet ? 'Filter applies to this sheet only' : 'Filter applies to all sheets'); invalidate('filters', 'shelves'); return;
+      }
+      if (b.matches('[data-ftuple]')) {
+        flt.tuples.splice(+b.dataset.ftuple, 1);
+        if (!flt.tuples.length) S.filters = S.filters.filter((x) => x !== flt);
+        SFX.play('remove'); refilter(); invalidate('filters', 'shelves', 'viz'); return;
+      }
+      if (b.matches('[data-fmode]')) {
+        flt.mode = flt.mode === 'exclude' ? 'keep' : 'exclude';
+        SFX.play('click'); refilter(); invalidate('filters', 'shelves', 'viz'); return;
       }
       if (b.matches('[data-freset]')) { flt.min = flt.max = null; flt.keepNull = true; invalidate('filters'); filtersChanged(flt); return; }
       if (b.matches('[data-fall],[data-fnone],[data-finv]')) {
@@ -506,25 +537,36 @@
     el.addEventListener('click', (e) => {
       if (e.target.closest('[data-add-sheet]')) {
         S.sheets.push(newSheet('Sheet ' + (S.sheets.length + 1))); S.active = S.sheets.length - 1;
-        SFX.play('start'); invalidate(); return;
+        refilter(); SFX.play('start'); invalidate(); return;
       }
       if (e.target.closest('[data-dup-sheet]')) {
         const copy = JSON.parse(JSON.stringify(sheet()));
         copy.id = uid('s'); copy.name = sheet().name + ' copy';
         SHELVES.forEach((k) => copy.shelves[k].forEach((p) => (p.id = uid('p'))));
+        // The copy gets its own copies of this sheet's filters (and its drill history points at them).
+        const ids = {};
+        S.filters.filter((f) => f.sheet === sheet().id).forEach((f) => {
+          const c = JSON.parse(JSON.stringify(f)); c.id = uid('f'); c.sheet = copy.id; ids[f.id] = c.id; S.filters.push(c);
+        });
+        (copy.drill || []).forEach((d) => {
+          if (ids[d.filter.id]) d.filter.id = ids[d.filter.id];
+          if (d.filter.prev) Object.assign(d.filter.prev, { id: d.filter.id, sheet: d.filter.prev.sheet ? copy.id : d.filter.prev.sheet });
+        });
         S.sheets.splice(S.active + 1, 0, copy); S.active++;
-        SFX.play('drop'); invalidate(); return;
+        refilter(); SFX.play('drop'); invalidate(); return;
       }
       const tab = e.target.closest('.sheet-tab');
       if (!tab) return;
       const j = +tab.dataset.sheet;
       if (e.target.closest('[data-close]')) {
+        const gone = S.sheets[j].id;
         S.sheets.splice(j, 1);
+        S.filters = S.filters.filter((f) => f.sheet !== gone);
         if (S.active >= S.sheets.length) S.active = S.sheets.length - 1;
         else if (j < S.active) S.active--;
-        SFX.play('remove'); invalidate(); return;
+        refilter(); SFX.play('remove'); invalidate(); return;
       }
-      if (j !== S.active) { S.active = j; SFX.play('click'); invalidate(); }
+      if (j !== S.active) { S.active = j; refilter(); SFX.play('click'); invalidate(); }
     });
     el.addEventListener('dblclick', (e) => {
       const name = e.target.closest('.sheet-name');
@@ -568,6 +610,7 @@
   function renderViz() {
     const el = $('#viz');
     el.classList.toggle('is-splash', !S.ds);
+    selMarks = []; hoverSel = null;
     if (!S.ds) return setVizHTML(splashHTML());
     const sh = sheet();
     const mark = T.Charts.resolveMark(S.ds, sh);
@@ -593,6 +636,7 @@
       $('.viz-notes', el).innerHTML = notes;
       $('.viz-notes', el).hidden = !notes;
       Plotly.react(plot, res.data, res.layout, PLOT_CONFIG);
+      bindPlotMarks(plot);
     } catch (err) {
       console.error(err);
       setVizHTML(messageHTML('Something went wrong', 'Something broke while drawing: ' + err.message));
@@ -718,6 +762,21 @@
   function bindViz() {
     const el = $('#viz');
     bindPivotResize(el);
+    // Marks: click selects, Ctrl/Cmd+click adds or removes, right-click opens Keep only / Filter out / Drill.
+    el.addEventListener('click', (e) => {
+      if (!S.ds || justResized || e.target.closest('.col-resizer') || e.target.closest('.plot')) return;
+      const c = e.target.closest('[data-mk]');
+      if (c && S.lastPivot) clickMark(S.lastPivot.marks[+c.dataset.mk], e.ctrlKey || e.metaKey);
+      else if (!e.target.closest('th.sortable')) clearSel();
+    });
+    el.addEventListener('contextmenu', (e) => {
+      if (!S.ds) return;
+      const c = e.target.closest('[data-mk]');
+      let conds = c && S.lastPivot ? S.lastPivot.marks[+c.dataset.mk] : null;
+      if (!conds && e.target.closest('.plot')) conds = hoverSel || (Date.now() - lastHoverT < 300 ? lastHover : null);
+      if (conds) { e.preventDefault(); return contextMark(conds, e); }
+      if (selMarks.length || drillUpPlan()) { e.preventDefault(); markMenu({ x: e.clientX, y: e.clientY }); }
+    });
     el.addEventListener('click', (e) => {
       if (justResized || e.target.closest('.col-resizer')) return;
       const th = e.target.closest('th.sortable');
@@ -1003,6 +1062,225 @@
     showMenu(at || el, items);
   }
 
+  /* ======================================================== marks & drill */
+
+  // A mark is a pivot header or cell, or a chart point, given as conditions { shelf, level, key }:
+  // the pill at that position on the active sheet, and the key it shows there.
+  let selMarks = []; // [{ id, conds }]
+  let hoverSel = null, lastHover = null, lastHoverT = 0, lastToggle = { id: '', t: 0 };
+  const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const FINER = { year: 'quarter', quarter: 'month', month: 'day', week: 'day' };
+  const COARSER = { day: 'month', week: 'month', month: 'quarter', quarter: 'year' };
+  const markId = (conds) => JSON.stringify(conds.map((c) => [c.shelf, c.level, c.key]));
+  const pillGrain = (p) => (S.ds.byName[p.field].type === 'date' ? p.grain || 'month' : null);
+
+  /** Conditions → [{ field, grain, key, shelf, level, pill }], skipping pills that moved away. */
+  function resolveMark(conds) {
+    const sh = sheet();
+    return conds.map((c) => {
+      const p = (sh.shelves[c.shelf] || [])[c.level];
+      if (!p || !S.ds.byName[p.field]) return null;
+      const grain = pillGrain(p);
+      return { field: p.field, grain: grain === 'exact' ? null : grain, key: c.key, shelf: c.shelf, level: c.level, pill: p };
+    }).filter(Boolean);
+  }
+  const keyLabel = (d, k) => T.dimSpec(S.ds, { field: d.field, grain: d.grain || 'exact' }).fmt(k);
+  const dimLabel = (d) => (d.grain ? T.GRAIN_LABEL[d.grain] + '(' + d.field + ')' : d.field);
+  const markLabel = (conds) => resolveMark(conds).map((d) => keyLabel(d, d.key)).join(' · ');
+
+  function paintSel() {
+    const ids = new Set(selMarks.map((m) => m.id));
+    const el = $('#viz');
+    if (S.lastPivot && $('.pivot', el)) {
+      $$('[data-mk]', el).forEach((c) => c.classList.toggle('sel', ids.has(markId(S.lastPivot.marks[+c.dataset.mk]))));
+      return;
+    }
+    const plot = $('.plot', el);
+    if (!plot || !plot.data) return;
+    plot.data.forEach((tr, ti) => {
+      if (!Array.isArray(tr.dwaSel) || Array.isArray((tr.dwaSel[0] || [])[0])) return; // heatmap rows: no highlight
+      const on = tr.dwaSel.map((c, j) => (c && ids.has(markId(c)) ? j : -1)).filter((j) => j >= 0);
+      if (tr.type === 'pie') Plotly.restyle(plot, { pull: [tr.dwaSel.map((c, j) => (on.includes(j) ? 0.08 : 0))] }, [ti]);
+      else Plotly.restyle(plot, { selectedpoints: [ids.size ? on : null] }, [ti]);
+    });
+  }
+  function clearSel() { if (selMarks.length) { selMarks = []; paintSel(); } }
+  /** Click on a mark: alone, it becomes the selection; with Ctrl/Cmd, it toggles in or out. */
+  function clickMark(conds, multi) {
+    const id = markId(conds), now = Date.now();
+    if (lastToggle.id === id && now - lastToggle.t < 350) return; // one gesture can raise both click and contextmenu
+    lastToggle = { id, t: now };
+    const had = selMarks.some((m) => m.id === id);
+    if (multi) selMarks = had ? selMarks.filter((m) => m.id !== id) : selMarks.concat([{ id, conds }]);
+    else selMarks = had && selMarks.length === 1 ? [] : [{ id, conds }];
+    SFX.play('click');
+    paintSel();
+  }
+  /** Right-click on a mark. Ctrl/Cmd adds it to the selection first; plain right-click on an unselected mark selects it alone. */
+  function contextMark(conds, e) {
+    const id = markId(conds);
+    if (e.ctrlKey || e.metaKey) {
+      if (!(lastToggle.id === id && Date.now() - lastToggle.t < 350) && !selMarks.some((m) => m.id === id)) selMarks = selMarks.concat([{ id, conds }]);
+      lastToggle = { id, t: Date.now() };
+    } else if (!selMarks.some((m) => m.id === id)) selMarks = [{ id, conds }];
+    paintSel();
+    markMenu({ x: e.clientX, y: e.clientY });
+  }
+
+  /** The dimensions every selected mark shares, and one key tuple per mark. */
+  function pickOf(marks) {
+    const res = marks.map((m) => resolveMark(m.conds));
+    if (!res.length || res.some((r) => !r.length)) return null;
+    const sig = (d) => d.field + '|' + (d.grain || '');
+    const dims = [];
+    res[0].forEach((d) => { if (!dims.some((x) => sig(x) === sig(d)) && res.every((r) => r.some((x) => sig(x) === sig(d)))) dims.push({ field: d.field, grain: d.grain }); });
+    if (!dims.length) return null;
+    const seen = new Set(), tuples = [];
+    res.forEach((r) => {
+      const t = dims.map((d) => r.find((x) => sig(x) === sig(d)).key);
+      const k = T.joinKeys(t);
+      if (!seen.has(k)) { seen.add(k); tuples.push(t); }
+    });
+    return { dims, tuples };
+  }
+
+  /** Keep only, or filter out, the selected marks. Returns how to undo it ({ id, prev }), or null. */
+  function applyPick(mode) {
+    const pk = pickOf(selMarks);
+    if (!pk) { toast('These marks share no dimension: pick marks along the same row or column', 'error'); SFX.play('error'); return null; }
+    const { dims, tuples } = pk;
+    const f = S.ds.byName[dims[0].field];
+    if (dims.length === 1 && !dims[0].grain && T.filterKind(f) === 'set') {
+      // One plain dimension: update its ordinary checkbox filter, so it stays easy to adjust.
+      let flt = viewFilters().find((x) => x.field === f.name && x.kind === 'set');
+      const prev = flt ? JSON.parse(JSON.stringify(flt)) : null;
+      if (!flt) { flt = { id: uid('f'), sheet: sheet().id, field: f.name, kind: 'set', excluded: [], min: null, max: null, keepNull: true, search: '' }; S.filters.push(flt); }
+      const picked = new Set(tuples.map((t) => t[0]));
+      const ex = new Set(flt.excluded);
+      if (mode === 'keep') T.domain(S.ds, f).forEach((d) => { if (!picked.has(d.value)) ex.add(d.value); });
+      else picked.forEach((v) => ex.add(v));
+      flt.excluded = Array.from(ex);
+      return { id: flt.id, prev };
+    }
+    // Several dimensions, or a date level: an exact filter on the picked combinations.
+    const flt = { id: uid('f'), sheet: sheet().id, field: dims[0].field, kind: 'pick', mode, dims, tuples, excluded: [], search: '' };
+    S.filters.push(flt);
+    return { id: flt.id, prev: null };
+  }
+  function undoPick(u) {
+    const i = S.filters.findIndex((x) => x.id === u.id);
+    if (u.prev) { if (i >= 0) S.filters[i] = u.prev; else S.filters.push(u.prev); } else if (i >= 0) S.filters.splice(i, 1);
+  }
+  function pickDone(text) {
+    selMarks = [];
+    refilter();
+    SFX.play('filter');
+    toast(text);
+    invalidate();
+  }
+  function keepOrExclude(mode) {
+    const n = selMarks.length, label = n === 1 ? markLabel(selMarks[0].conds) : n + ' marks';
+    if (!applyPick(mode)) return;
+    pickDone((mode === 'keep' ? 'Kept only ' : 'Filtered out ') + label + ' · see the Filters tab');
+  }
+
+  /** The shelf and level a drill works on: the deepest row (else column) pill the selection uses. */
+  function drillAxis() {
+    const all = selMarks.flatMap((m) => resolveMark(m.conds));
+    const sh = sheet();
+    const shelf = all.some((d) => d.shelf === 'rows') ? 'rows' : all.some((d) => d.shelf === 'columns') ? 'columns'
+      : sh.shelves.rows.length ? 'rows' : 'columns';
+    const levels = all.filter((d) => d.shelf === shelf).map((d) => d.level);
+    return { shelf, level: levels.length ? Math.max(...levels) : sh.shelves[shelf].length - 1 };
+  }
+  function drillDownChoices() {
+    const sh = sheet(), ax = drillAxis();
+    const out = [];
+    const p = sh.shelves[ax.shelf][ax.level];
+    if (p && FINER[pillGrain(p)]) out.push({ label: T.GRAIN_LABEL[FINER[pillGrain(p)]] + '(' + p.field + ')', grain: FINER[pillGrain(p)], pill: p });
+    const used = new Set(sh.shelves.rows.concat(sh.shelves.columns).map((x) => x.field));
+    S.ds.fields.forEach((f) => { if (!isMeasureField(f) && !isCalc(f) && f.type !== 'records' && !used.has(f.name)) out.push({ label: f.name, field: f.name }); });
+    return { ax, out };
+  }
+  function drillDown(choice, ax) {
+    const sh = sheet();
+    const before = sh.shelves[ax.shelf].map((p) => Object.assign({}, p));
+    const n = selMarks.length, what = n === 1 ? markLabel(selMarks[0].conds) : n + ' marks';
+    const u = applyPick('keep');
+    if (!u) return;
+    let added = null;
+    if (choice.grain) choice.pill.grain = choice.grain;
+    else { added = newPill(choice.field, ax.shelf); sh.shelves[ax.shelf].splice(ax.level + 1, 0, added); justDropped = added.id; }
+    sh.drill = (sh.drill || []).concat([{ shelf: ax.shelf, before, filter: u, added: added && added.id, pill: choice.pill && choice.pill.id, grain: choice.grain || null }]).slice(-20);
+    sh.pivotSort = null;
+    pickDone('Drilled down to ' + choice.label + ' in ' + what);
+  }
+  /** Undo the last drill down if it is still in place; else remove the innermost dimension, or show a coarser date level. */
+  function drillUpPlan() {
+    const sh = sheet();
+    const stack = sh.drill || [];
+    while (stack.length) {
+      const d = stack[stack.length - 1], pills = sh.shelves[d.shelf] || [];
+      const live = d.added ? pills.some((p) => p.id === d.added) : pills.some((p) => p.id === d.pill && p.grain === d.grain);
+      if (live) return { label: 'Drill up (undo the last drill down)', run: () => { stack.pop(); sh.shelves[d.shelf] = d.before; undoPick(d.filter); } };
+      stack.pop();
+    }
+    const ax = drillAxis(), pills = sh.shelves[ax.shelf];
+    const last = pills[pills.length - 1];
+    if (!last) return null;
+    const g = pillGrain(last);
+    if (COARSER[g]) return { label: 'Drill up to ' + T.GRAIN_LABEL[COARSER[g]] + '(' + last.field + ')', run: () => { last.grain = COARSER[g]; } };
+    if (pills.length > 1) return { label: 'Drill up: remove ' + last.field, run: () => { pills.pop(); } };
+    return null;
+  }
+  function drillUp() {
+    const plan = drillUpPlan();
+    if (!plan) return;
+    plan.run();
+    sheet().pivotSort = null;
+    pickDone('Drilled up');
+  }
+
+  function markMenu(at) {
+    const n = selMarks.length;
+    const items = [];
+    if (n) {
+      items.push({ head: n === 1 ? markLabel(selMarks[0].conds) || '1 mark' : n + ' marks selected' });
+      items.push({ label: 'Keep only', action: () => keepOrExclude('keep') });
+      items.push({ label: 'Filter out', action: () => keepOrExclude('exclude') });
+      items.push({ sep: true });
+      const { ax, out } = drillDownChoices();
+      items.push({ label: 'Drill down to…', disabled: !out.length, action: () => setTimeout(() => showMenu(at, [{ head: 'Drill down to' }].concat(out.map((c) => ({ label: c.label, action: () => drillDown(c, ax) })))), 0) }); // after this click has bubbled, or it closes the submenu
+    }
+    const up = drillUpPlan();
+    items.push({ label: up ? up.label : 'Drill up', disabled: !up, action: drillUp });
+    if (n) items.push({ sep: true }, { label: 'Clear selection', action: clearSel });
+    showMenu(at, items);
+  }
+
+  /** Wire a Plotly chart's points to the selection (called after each draw). */
+  function bindPlotMarks(plot) {
+    const selOf = (pt) => {
+      const tr = plot.data[pt.curveNumber];
+      if (!tr) return null;
+      if (tr.dwaSelById) return tr.dwaSelById[pt.id] || null;
+      if (!tr.dwaSel) return null;
+      const n = pt.pointNumber;
+      const c = Array.isArray(n) ? (tr.dwaSel[n[0]] || [])[n[1]] : tr.dwaSel[n];
+      return c && c.length ? c : null;
+    };
+    ['plotly_hover', 'plotly_unhover', 'plotly_click', 'plotly_treemapclick'].forEach((ev) => plot.removeAllListeners && plot.removeAllListeners(ev));
+    plot.on('plotly_hover', (d) => { hoverSel = selOf(d.points[0]); if (hoverSel) { lastHover = hoverSel; lastHoverT = Date.now(); } });
+    plot.on('plotly_unhover', () => { if (hoverSel) lastHoverT = Date.now(); hoverSel = null; });
+    plot.on('plotly_click', (d) => {
+      const c = selOf(d.points[0]), e = d.event || {};
+      // Plotly reports right-clicks (and Ctrl+click on a Mac) as clicks too, after the menu opened: leave those to contextmenu.
+      if (e.button === 2 || (e.ctrlKey && IS_MAC)) return;
+      if (c) clickMark(c, e.ctrlKey || e.metaKey);
+    });
+    plot.on('plotly_treemapclick', (d) => !((d.event || {}).ctrlKey || (d.event || {}).metaKey));
+  }
+
   /* ================================================================ files */
 
   function download(name, content, type) {
@@ -1071,7 +1349,9 @@
     });
   }
   function sanitizeFilters(filters) {
-    return (filters || []).filter((f) => f && S.ds.byName[f.field] && S.ds.byName[f.field].values).map((f) => Object.assign({ excluded: [], search: '' }, f));
+    const sheetIds = new Set(S.sheets.map((sh) => sh.id));
+    return (filters || []).filter((f) => f && (!f.sheet || sheetIds.has(f.sheet)) && S.ds.byName[f.field] && S.ds.byName[f.field].values
+      && (f.kind !== 'pick' || (Array.isArray(f.dims) && Array.isArray(f.tuples) && f.dims.every((d) => S.ds.byName[d.field])))).map((f) => Object.assign({ excluded: [], search: '' }, f));
   }
   function applyRoles(roles) {
     if (!roles) return;
@@ -1622,7 +1902,7 @@
   function deleteGroup(name) {
     S.groups = S.groups.filter((g) => g.name !== name);
     S.sheets.forEach((sh) => SHELVES.forEach((k) => (sh.shelves[k] = sh.shelves[k].filter((p) => p.field !== name))));
-    S.filters = S.filters.filter((f) => f.field !== name);
+    S.filters = S.filters.filter((f) => !filterUses(f, name));
     syncGroups();
     refilter();
     SFX.play('remove');
@@ -1826,7 +2106,7 @@
         Object.assign(editing, def);
         if (old !== nm) {
           forEachPill((p) => { if (p.field === old) p.field = nm; });
-          S.filters.forEach((f) => { if (f.field === old) f.field = nm; });
+          S.filters.forEach((f) => { if (f.field === old) f.field = nm; (f.dims || []).forEach((d) => { if (d.field === old) d.field = nm; }); });
         }
         syncGroups();
         toast('Group saved · ' + nm);
@@ -1863,12 +2143,13 @@
         <li><b>Averages are unweighted</b> - an Average of a rate treats a three-person team like a 200-person company. For a true rate, build a calculation instead, such as SUM(Participants) ÷ COUNT(*).</li>
         <li><b>Calculate</b> - click <b>+ New calculation</b> (or <b>f(x)</b> next to Values) to build a formula over aggregates, such as SUM(Funds Raised) ÷ SUM(Participants). It is worked out for every cell, bar and total; TOTAL( ) gives shares of the total.</li>
         <li><b>Group</b> - click <b>+ New group</b> (or right-click a dimension, Group values…) to gather its values by hand: tick values, click Group, name the group. The rest goes to Other, or keeps its own value. The groups become a new dimension you can drag like any other.</li>
-        <li><b>Filter</b> - drop a field on Filters (shelf or tab). Filters apply to every sheet.</li>
+        <li><b>Pick marks</b> - click a cell, header, bar, point or slice to select it; <b>Ctrl</b>/<b>⌘</b>+click adds more. Right-click (<b>Ctrl</b>+right-click adds the mark first) to <b>Keep only</b>, <b>Filter out</b>, <b>Drill down to</b> another dimension or a finer date, or <b>Drill up</b>.</li>
+        <li><b>Filter</b> - drop a field on Filters (shelf or tab). A new filter applies to the current sheet; its <b>This sheet</b> button switches it to <b>All sheets</b>.</li>
         <li><b>Remove</b> - drag a pill off its shelf, or hit its ×.</li>
         <li><b>Theme CSS</b> - load a .css file with your colors and fonts; charts and tables follow it.</li>
         <li><b>Save / Open</b> - store your layout, filters and theme in a .valor42.json file (DWA42, QX42 and Crossfoot workbooks open too). Data stays in the CSV.</li>
       </ol>
-      <div class="keys"><span><kbd>Double-click</kbd> add field</span><span><kbd>Right-click</kbd> field options</span><span><kbd>Del</kbd> remove focused pill</span><span><kbd>Esc</kbd> close</span></div>
+      <div class="keys"><span><kbd>Double-click</kbd> add field</span><span><kbd>Right-click</kbd> field or mark options</span><span><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+click select several</span><span><kbd>Del</kbd> remove focused pill</span><span><kbd>Esc</kbd> close</span></div>
       <p class="privacy">Your data never leaves this computer. VALOR42 runs entirely in your browser.</p>
       <button class="btn btn-primary" data-close-modal>Got it</button>
     </div>`;
@@ -1954,7 +2235,7 @@
       if (f && S.ds) { e.preventDefault(); fieldMenu(f, { x: e.clientX, y: e.clientY }); }
     });
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') { closeMenu(); closeModal(); if (D.s) endDrag(); return; }
+      if (e.key === 'Escape') { closeMenu(); closeModal(); if (D.s) endDrag(); clearSel(); return; }
       const a = document.activeElement;
       if (!a || !S.ds) return;
       if ((e.key === 'Delete' || e.key === 'Backspace') && a.matches('.pill[data-pill]')) {
