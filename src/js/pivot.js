@@ -150,38 +150,46 @@
       return ps.dir > 0 ? ' <span class="sort-ind">▲</span>' : ' <span class="sort-ind">▼</span>';
     };
 
-    let h = '<table class="pivot"><thead>';
+    // Column ids for resizing: one per table column (row labels, then leaves).
+    // The ids name what the column shows, so a width survives sorting and filtering.
+    const RZ = (cid) => `<span class="col-resizer" data-cid="${esc(cid)}" title="Drag to resize · double-click to fit"></span>`;
+    const rowCid = (l) => 'r|' + (R ? rows[l].label : '');
+    const leafCid = (lf) => 'c|' + lf.ck + '|' + meas[lf.m].label;
+    const colIds = [...(R ? rows.map((d, l) => rowCid(l)) : [rowCid(0)]), ...leaves.map(leafCid)];
+
+    let h = '<table class="pivot"><colgroup>' + colIds.map((c) => `<col data-cid="${esc(c)}">`).join('') + '</colgroup><thead>';
     // Column-dimension header rows
     for (let lv = 0; lv < C; lv++) {
       h += '<tr>';
-      h += `<th class="corner" colspan="${RH}"><span class="corner-dim">${esc(cols[lv].label)} ▸</span></th>`;
+      h += `<th class="corner" colspan="${RH}"><span class="corner-dim">${esc(cols[lv].label)} ▸</span>${RZ(rowCid(R ? R - 1 : 0))}</th>`;
       let i = 0;
       while (i < leaves.length) {
         const lf = leaves[i];
         if (lf.total) {
-          if (lv === 0) h += `<th class="col-head total" colspan="${M}" rowspan="${C}">Grand total</th>`;
+          if (lv === 0) h += `<th class="col-head total" colspan="${M}" rowspan="${C}">Grand total${RZ(leafCid(leaves[i + M - 1]))}</th>`;
           i += M; continue;
         }
         const pre = lf.keys.slice(0, lv + 1);
         let span = 0;
         while (i + span < leaves.length && !leaves[i + span].total && T.cmpKeys(leaves[i + span].keys.slice(0, lv + 1), pre) === 0) span++;
-        h += `<th class="col-head" colspan="${span}">${esc(cols[lv].fmt(lf.keys[lv]))}</th>`;
+        const txt = cols[lv].fmt(lf.keys[lv]);
+        h += `<th class="col-head" colspan="${span}" title="${esc(txt)}">${esc(txt)}${RZ(leafCid(leaves[i + span - 1]))}</th>`;
         i += span;
       }
       h += '</tr>';
     }
     // Last header row: row-dimension names + measure names
     h += '<tr>';
-    if (R) rows.forEach((d, l) => (h += `<th class="row-dim sortable" data-sort-label="${l}">${esc(d.label)}${sortMark('label', l)}</th>`));
-    else h += '<th class="row-dim"></th>';
+    if (R) rows.forEach((d, l) => (h += `<th class="row-dim sortable" data-sort-label="${l}">${esc(d.label)}${sortMark('label', l)}${RZ(rowCid(l))}</th>`));
+    else h += `<th class="row-dim">${RZ(rowCid(0))}</th>`;
     if (showMeasureRow) {
       leaves.forEach((lf, li) => {
-        h += `<th class="measure-head sortable${lf.total ? ' total' : ''}" data-sort-leaf="${li}">${esc(meas[lf.m].label)}${sortMark('value', { col: lf.ck, m: lf.m })}</th>`;
+        h += `<th class="measure-head sortable${lf.total ? ' total' : ''}" data-sort-leaf="${li}" title="${esc(meas[lf.m].label)}">${esc(meas[lf.m].label)}${sortMark('value', { col: lf.ck, m: lf.m })}${RZ(leafCid(lf))}</th>`;
       });
     } else {
       // single measure + column dims: the measure label lives in the caption; still allow value sort
       leaves.forEach((lf, li) => {
-        h += `<th class="measure-head sortable slim${lf.total ? ' total' : ''}" data-sort-leaf="${li}" title="Sort by this column">${sortMark('value', { col: lf.ck, m: lf.m }) || '<span class="sort-ind dim">⇅</span>'}</th>`;
+        h += `<th class="measure-head sortable slim${lf.total ? ' total' : ''}" data-sort-leaf="${li}" title="Sort by this column">${sortMark('value', { col: lf.ck, m: lf.m }) || '<span class="sort-ind dim">⇅</span>'}${RZ(leafCid(lf))}</th>`;
       });
     }
     h += '</tr></thead><tbody>';
@@ -244,6 +252,7 @@
       html: caption + h + notes.map((n) => `<div class="pivot-note">${esc(n)}</div>`).join(''),
       csv: () => T.toCSV(csv),
       leaves,
+      colIds,
     };
   }
 

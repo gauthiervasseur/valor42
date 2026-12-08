@@ -66,6 +66,14 @@ The demo ships with four:
 Fields named like scores, rates, shares, `per`, `TRL` or `Size` start as Average (Team Size,
 TRL at Entry/Exit, TRL Gain, Selection Score, Satisfaction Score); the others start as Sum.
 
+## Pivot column widths
+
+Drag the right edge of any pivot header to resize that column; double-click the edge to fit it to
+its content again. Widths are kept per sheet (saved with the layout and the autosave). Labels wrap
+to the new width; a number that no longer fits ends with an ellipsis (hover for the full value).
+Code: `applyPivotWidths` and `bindPivotResize` in `src/js/app.js`, the `<colgroup>` and
+`.col-resizer` grips in `src/js/pivot.js`.
+
 ## Demo data
 
 > **Synthetic data.** The programme structure is real (DTSA hosted with SRI International,

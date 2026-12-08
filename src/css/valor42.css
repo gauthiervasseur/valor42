@@ -361,6 +361,16 @@ body.dark .pill.flt.on { color: var(--blue-dkr); }
 .pivot tr.grand > * { background: var(--viz-th-bg); color: var(--viz-th-text); font-weight: 700; border-top: 2px solid var(--viz-th-text); }
 .pivot .sub-label, .pivot .grand-label { font-weight: 600; }
 .pivot .sortable { cursor: pointer; user-select: none; }
+.pivot thead th { position: relative; }
+.pivot .col-resizer { position: absolute; top: 0; right: 0; width: 7px; height: 100%; cursor: col-resize; z-index: 3; touch-action: none; }
+.pivot .col-resizer::after { content: ''; position: absolute; top: 20%; bottom: 20%; right: 1px; width: 2px; border-radius: 1px; background: currentColor; opacity: 0; transition: opacity .12s; }
+.pivot thead th:hover > .col-resizer::after, .col-resizing .pivot .col-resizer::after { opacity: .35; }
+.pivot .col-resizer:hover::after { opacity: .8 !important; }
+.pivot.fixed { table-layout: fixed; }
+.pivot.fixed th, .pivot.fixed td { overflow: hidden; text-overflow: ellipsis; max-width: none; }
+/* Resized columns: labels wrap to the width you drag to (any break point); numbers keep the ellipsis */
+.pivot.fixed thead th:not(.slim), .pivot.fixed th.row-head { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 .pivot .sortable:hover { text-decoration: underline; }
 .sort-ind { font-size: .7em; }
 .sort-ind.dim { opacity: .35; }

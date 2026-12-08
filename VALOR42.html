@@ -380,6 +380,16 @@ body.dark .pill.flt.on { color: var(--blue-dkr); }
 .pivot tr.grand > * { background: var(--viz-th-bg); color: var(--viz-th-text); font-weight: 700; border-top: 2px solid var(--viz-th-text); }
 .pivot .sub-label, .pivot .grand-label { font-weight: 600; }
 .pivot .sortable { cursor: pointer; user-select: none; }
+.pivot thead th { position: relative; }
+.pivot .col-resizer { position: absolute; top: 0; right: 0; width: 7px; height: 100%; cursor: col-resize; z-index: 3; touch-action: none; }
+.pivot .col-resizer::after { content: ''; position: absolute; top: 20%; bottom: 20%; right: 1px; width: 2px; border-radius: 1px; background: currentColor; opacity: 0; transition: opacity .12s; }
+.pivot thead th:hover > .col-resizer::after, .col-resizing .pivot .col-resizer::after { opacity: .35; }
+.pivot .col-resizer:hover::after { opacity: .8 !important; }
+.pivot.fixed { table-layout: fixed; }
+.pivot.fixed th, .pivot.fixed td { overflow: hidden; text-overflow: ellipsis; max-width: none; }
+/* Resized columns: labels wrap to the width you drag to (any break point); numbers keep the ellipsis */
+.pivot.fixed thead th:not(.slim), .pivot.fixed th.row-head { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
+body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none !important; }
 .pivot .sortable:hover { text-decoration: underline; }
 .sort-ind { font-size: .7em; }
 .sort-ind.dim { opacity: .35; }
@@ -2197,38 +2207,46 @@ window.VALOR42_DEMO_CSV = "Application Date,Application ID,Startup,HQ Country,Re
       return ps.dir > 0 ? ' <span class="sort-ind">▲</span>' : ' <span class="sort-ind">▼</span>';
     };
 
-    let h = '<table class="pivot"><thead>';
+    // Column ids for resizing: one per table column (row labels, then leaves).
+    // The ids name what the column shows, so a width survives sorting and filtering.
+    const RZ = (cid) => `<span class="col-resizer" data-cid="${esc(cid)}" title="Drag to resize · double-click to fit"></span>`;
+    const rowCid = (l) => 'r|' + (R ? rows[l].label : '');
+    const leafCid = (lf) => 'c|' + lf.ck + '|' + meas[lf.m].label;
+    const colIds = [...(R ? rows.map((d, l) => rowCid(l)) : [rowCid(0)]), ...leaves.map(leafCid)];
+
+    let h = '<table class="pivot"><colgroup>' + colIds.map((c) => `<col data-cid="${esc(c)}">`).join('') + '</colgroup><thead>';
     // Column-dimension header rows
     for (let lv = 0; lv < C; lv++) {
       h += '<tr>';
-      h += `<th class="corner" colspan="${RH}"><span class="corner-dim">${esc(cols[lv].label)} ▸</span></th>`;
+      h += `<th class="corner" colspan="${RH}"><span class="corner-dim">${esc(cols[lv].label)} ▸</span>${RZ(rowCid(R ? R - 1 : 0))}</th>`;
       let i = 0;
       while (i < leaves.length) {
         const lf = leaves[i];
         if (lf.total) {
-          if (lv === 0) h += `<th class="col-head total" colspan="${M}" rowspan="${C}">Grand total</th>`;
+          if (lv === 0) h += `<th class="col-head total" colspan="${M}" rowspan="${C}">Grand total${RZ(leafCid(leaves[i + M - 1]))}</th>`;
           i += M; continue;
         }
         const pre = lf.keys.slice(0, lv + 1);
         let span = 0;
         while (i + span < leaves.length && !leaves[i + span].total && T.cmpKeys(leaves[i + span].keys.slice(0, lv + 1), pre) === 0) span++;
-        h += `<th class="col-head" colspan="${span}">${esc(cols[lv].fmt(lf.keys[lv]))}</th>`;
+        const txt = cols[lv].fmt(lf.keys[lv]);
+        h += `<th class="col-head" colspan="${span}" title="${esc(txt)}">${esc(txt)}${RZ(leafCid(leaves[i + span - 1]))}</th>`;
         i += span;
       }
       h += '</tr>';
     }
     // Last header row: row-dimension names + measure names
     h += '<tr>';
-    if (R) rows.forEach((d, l) => (h += `<th class="row-dim sortable" data-sort-label="${l}">${esc(d.label)}${sortMark('label', l)}</th>`));
-    else h += '<th class="row-dim"></th>';
+    if (R) rows.forEach((d, l) => (h += `<th class="row-dim sortable" data-sort-label="${l}">${esc(d.label)}${sortMark('label', l)}${RZ(rowCid(l))}</th>`));
+    else h += `<th class="row-dim">${RZ(rowCid(0))}</th>`;
     if (showMeasureRow) {
       leaves.forEach((lf, li) => {
-        h += `<th class="measure-head sortable${lf.total ? ' total' : ''}" data-sort-leaf="${li}">${esc(meas[lf.m].label)}${sortMark('value', { col: lf.ck, m: lf.m })}</th>`;
+        h += `<th class="measure-head sortable${lf.total ? ' total' : ''}" data-sort-leaf="${li}" title="${esc(meas[lf.m].label)}">${esc(meas[lf.m].label)}${sortMark('value', { col: lf.ck, m: lf.m })}${RZ(leafCid(lf))}</th>`;
       });
     } else {
       // single measure + column dims: the measure label lives in the caption; still allow value sort
       leaves.forEach((lf, li) => {
-        h += `<th class="measure-head sortable slim${lf.total ? ' total' : ''}" data-sort-leaf="${li}" title="Sort by this column">${sortMark('value', { col: lf.ck, m: lf.m }) || '<span class="sort-ind dim">⇅</span>'}</th>`;
+        h += `<th class="measure-head sortable slim${lf.total ? ' total' : ''}" data-sort-leaf="${li}" title="Sort by this column">${sortMark('value', { col: lf.ck, m: lf.m }) || '<span class="sort-ind dim">⇅</span>'}${RZ(leafCid(lf))}</th>`;
       });
     }
     h += '</tr></thead><tbody>';
@@ -2291,6 +2309,7 @@ window.VALOR42_DEMO_CSV = "Application Date,Application ID,Startup,HQ Country,Re
       html: caption + h + notes.map((n) => `<div class="pivot-note">${esc(n)}</div>`).join(''),
       csv: () => T.toCSV(csv),
       leaves,
+      colIds,
     };
   }
 
@@ -3663,7 +3682,8 @@ window.VALOR42_DEMO_CSV = "Application Date,Application ID,Startup,HQ Country,Re
       if (mark === 'table') {
         const out = T.Pivot.render(T.Pivot.compute(S.ds, S.idx, sh), sh, S.theme);
         S.lastPivot = out;
-        return setVizHTML(`<div class="pivot-wrap">${out.html}</div>`);
+        setVizHTML(`<div class="pivot-wrap">${out.html}</div>`);
+        return applyPivotWidths();
       }
       const res = T.Charts.build({ ds: S.ds, idx: S.idx, sheet: sh, theme: S.theme }, mark);
       const notes = (res.notes || []).map((n) => `<span>${esc(n)}</span>`).join('');
@@ -3720,9 +3740,91 @@ window.VALOR42_DEMO_CSV = "Application Date,Application ID,Startup,HQ Country,Re
     return `<div class="message"><div class="msg-title">${esc(title)}</div><div class="msg-sub">${esc(sub || '')}</div></div>`;
   }
 
+  /* Pivot column widths. A table starts in auto layout (each column as wide as its
+     content). Once a column has been resized, the table switches to fixed layout:
+     every column keeps its measured width, resized ones use the saved width, and
+     text that no longer fits ends with an ellipsis. Widths live in sheet.colWidths. */
+  const MIN_COL = 28;
+  function pivotCols() {
+    const table = $('#viz table.pivot');
+    if (!table) return null;
+    const cols = [...table.querySelectorAll('colgroup col')];
+    const last = table.tHead && table.tHead.rows[table.tHead.rows.length - 1];
+    if (!last || last.cells.length !== cols.length) return null;
+    return { table, cols, cells: [...last.cells] };
+  }
+  function freezePivot(pc, widths) {
+    const measured = pc.cells.map((c) => c.getBoundingClientRect().width);
+    let total = 0;
+    pc.cols.forEach((col, j) => {
+      const w = Math.round(widths[col.dataset.cid] || measured[j]);
+      col.style.width = w + 'px'; total += w;
+    });
+    pc.table.classList.add('fixed');
+    pc.table.style.width = total + 'px';
+  }
+  function applyPivotWidths() {
+    const w = sheet().colWidths || {};
+    const pc = pivotCols();
+    if (!pc || !pc.cols.some((c) => w[c.dataset.cid])) return;
+    freezePivot(pc, w);
+  }
+  let justResized = false;
+  function bindPivotResize(el) {
+    el.addEventListener('pointerdown', (e) => {
+      const grip = e.target.closest('.col-resizer');
+      if (!grip || e.button !== 0) return;
+      const pc = pivotCols();
+      if (!pc) return;
+      e.preventDefault(); e.stopPropagation();
+      const sh = sheet();
+      const cid = grip.dataset.cid;
+      const j = pc.cols.findIndex((c) => c.dataset.cid === cid);
+      if (j < 0) return;
+      if (!pc.table.classList.contains('fixed')) freezePivot(pc, sh.colWidths || {});
+      const col = pc.cols[j];
+      const startX = e.clientX, startW = parseFloat(col.style.width), startT = parseFloat(pc.table.style.width);
+      document.body.classList.add('col-resizing');
+      grip.setPointerCapture(e.pointerId);
+      let moved = false;
+      const move = (ev) => {
+        const w = Math.max(MIN_COL, Math.round(startW + ev.clientX - startX));
+        moved = moved || Math.abs(ev.clientX - startX) > 2;
+        col.style.width = w + 'px';
+        pc.table.style.width = startT - startW + w + 'px';
+      };
+      const up = () => {
+        grip.removeEventListener('pointermove', move);
+        grip.removeEventListener('pointerup', up);
+        grip.removeEventListener('pointercancel', up);
+        document.body.classList.remove('col-resizing');
+        justResized = true; setTimeout(() => (justResized = false), 0);
+        if (!moved) return;
+        sh.colWidths = Object.assign({}, sh.colWidths, { [cid]: parseFloat(col.style.width) });
+        autosave();
+      };
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('pointerup', up);
+      grip.addEventListener('pointercancel', up);
+    });
+    // Double-click a column edge: forget its width and fit it to its content again.
+    el.addEventListener('dblclick', (e) => {
+      const grip = e.target.closest('.col-resizer');
+      if (!grip) return;
+      e.preventDefault(); e.stopPropagation();
+      const sh = sheet();
+      if (!sh.colWidths) return;
+      delete sh.colWidths[grip.dataset.cid];
+      if (!Object.keys(sh.colWidths).length) delete sh.colWidths;
+      invalidate('viz');
+    });
+  }
+
   function bindViz() {
     const el = $('#viz');
+    bindPivotResize(el);
     el.addEventListener('click', (e) => {
+      if (justResized || e.target.closest('.col-resizer')) return;
       const th = e.target.closest('th.sortable');
       if (!th || !S.ds) return;
       const sh = sheet();

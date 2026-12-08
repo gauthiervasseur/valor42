@@ -564,7 +564,8 @@
       if (mark === 'table') {
         const out = T.Pivot.render(T.Pivot.compute(S.ds, S.idx, sh), sh, S.theme);
         S.lastPivot = out;
-        return setVizHTML(`<div class="pivot-wrap">${out.html}</div>`);
+        setVizHTML(`<div class="pivot-wrap">${out.html}</div>`);
+        return applyPivotWidths();
       }
       const res = T.Charts.build({ ds: S.ds, idx: S.idx, sheet: sh, theme: S.theme }, mark);
       const notes = (res.notes || []).map((n) => `<span>${esc(n)}</span>`).join('');
@@ -621,9 +622,91 @@
     return `<div class="message"><div class="msg-title">${esc(title)}</div><div class="msg-sub">${esc(sub || '')}</div></div>`;
   }
 
+  /* Pivot column widths. A table starts in auto layout (each column as wide as its
+     content). Once a column has been resized, the table switches to fixed layout:
+     every column keeps its measured width, resized ones use the saved width, and
+     text that no longer fits ends with an ellipsis. Widths live in sheet.colWidths. */
+  const MIN_COL = 28;
+  function pivotCols() {
+    const table = $('#viz table.pivot');
+    if (!table) return null;
+    const cols = [...table.querySelectorAll('colgroup col')];
+    const last = table.tHead && table.tHead.rows[table.tHead.rows.length - 1];
+    if (!last || last.cells.length !== cols.length) return null;
+    return { table, cols, cells: [...last.cells] };
+  }
+  function freezePivot(pc, widths) {
+    const measured = pc.cells.map((c) => c.getBoundingClientRect().width);
+    let total = 0;
+    pc.cols.forEach((col, j) => {
+      const w = Math.round(widths[col.dataset.cid] || measured[j]);
+      col.style.width = w + 'px'; total += w;
+    });
+    pc.table.classList.add('fixed');
+    pc.table.style.width = total + 'px';
+  }
+  function applyPivotWidths() {
+    const w = sheet().colWidths || {};
+    const pc = pivotCols();
+    if (!pc || !pc.cols.some((c) => w[c.dataset.cid])) return;
+    freezePivot(pc, w);
+  }
+  let justResized = false;
+  function bindPivotResize(el) {
+    el.addEventListener('pointerdown', (e) => {
+      const grip = e.target.closest('.col-resizer');
+      if (!grip || e.button !== 0) return;
+      const pc = pivotCols();
+      if (!pc) return;
+      e.preventDefault(); e.stopPropagation();
+      const sh = sheet();
+      const cid = grip.dataset.cid;
+      const j = pc.cols.findIndex((c) => c.dataset.cid === cid);
+      if (j < 0) return;
+      if (!pc.table.classList.contains('fixed')) freezePivot(pc, sh.colWidths || {});
+      const col = pc.cols[j];
+      const startX = e.clientX, startW = parseFloat(col.style.width), startT = parseFloat(pc.table.style.width);
+      document.body.classList.add('col-resizing');
+      grip.setPointerCapture(e.pointerId);
+      let moved = false;
+      const move = (ev) => {
+        const w = Math.max(MIN_COL, Math.round(startW + ev.clientX - startX));
+        moved = moved || Math.abs(ev.clientX - startX) > 2;
+        col.style.width = w + 'px';
+        pc.table.style.width = startT - startW + w + 'px';
+      };
+      const up = () => {
+        grip.removeEventListener('pointermove', move);
+        grip.removeEventListener('pointerup', up);
+        grip.removeEventListener('pointercancel', up);
+        document.body.classList.remove('col-resizing');
+        justResized = true; setTimeout(() => (justResized = false), 0);
+        if (!moved) return;
+        sh.colWidths = Object.assign({}, sh.colWidths, { [cid]: parseFloat(col.style.width) });
+        autosave();
+      };
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('pointerup', up);
+      grip.addEventListener('pointercancel', up);
+    });
+    // Double-click a column edge: forget its width and fit it to its content again.
+    el.addEventListener('dblclick', (e) => {
+      const grip = e.target.closest('.col-resizer');
+      if (!grip) return;
+      e.preventDefault(); e.stopPropagation();
+      const sh = sheet();
+      if (!sh.colWidths) return;
+      delete sh.colWidths[grip.dataset.cid];
+      if (!Object.keys(sh.colWidths).length) delete sh.colWidths;
+      invalidate('viz');
+    });
+  }
+
   function bindViz() {
     const el = $('#viz');
+    bindPivotResize(el);
     el.addEventListener('click', (e) => {
+      if (justResized || e.target.closest('.col-resizer')) return;
       const th = e.target.closest('th.sortable');
       if (!th || !S.ds) return;
       const sh = sheet();
